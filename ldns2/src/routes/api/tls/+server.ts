@@ -1,26 +1,26 @@
 import { error } from '@sveltejs/kit';
-import { createHandler } from '$lib/server/handler';
-import { ensurePublicHost } from '$lib/server/ssrf';
-import { classifyUpstreamError } from '$lib/server/upstream-errors';
+import { createHandler } from '#lib/server/handler.ts';
+import { isPlausibleDomain } from '#lib/server/ssrf.ts';
+import { classifyUpstreamError } from '#lib/server/upstream-errors.ts';
 import { fetchTlsCertificate } from '@ldns/core/tls-query';
 
 const handler = createHandler({
   endpoint: 'tls',
-  cache: 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800',
-  async run({ url }) {
+  browserMaxAge: 3600,
+  async run({ url, request }) {
     const domain = url.searchParams.get('domain');
     if (!domain) throw error(400, 'Missing domain parameter');
-    const guard = await ensurePublicHost(domain);
-    if (!guard.ok) throw error(400, guard.reason);
+    // Only crt.sh receives a request. A logged name need not currently resolve.
+    if (!isPlausibleDomain(domain)) throw error(400, 'Invalid domain format');
 
     try {
-      const cert = await fetchTlsCertificate(domain);
+      const cert = await fetchTlsCertificate(domain, request.signal);
       if (!cert) {
         return {
           ok: false as const,
           domain,
           reason: 'no-results' as const,
-          error: 'No certificate found in Certificate Transparency logs for this domain. Either no public certificate has ever been issued, or the domain is too new to have been logged. crt.sh is the only source. There is no backup search.'
+          error: 'crt.sh did not return a matching non-expired certificate. This does not establish which certificate the server uses.'
         };
       }
       return { ok: true as const, domain, certificate: cert };

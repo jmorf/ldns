@@ -28,7 +28,7 @@
     {
       key: 'sidePanelMode',
       label: 'Side panel mode',
-      hint: 'Open LDNS as a side panel instead of a popup, so it stays pinned while you browse.'
+      hint: 'Keep LDNS open. While following your active tab, the panel looks up each new hostname.'
     },
     {
       key: 'funMessages',
@@ -100,9 +100,9 @@
         <label class="block px-2.5 py-2">
           <span class="text-xs font-medium text-fg">CertSpotter API key</span>
           <span class="block text-[10px] text-fg-muted mt-0.5 leading-relaxed">
-            Optional. Subdomain discovery falls back to CertSpotter when crt.sh is down, but the
-            free tier allows only a few lookups per hour per IP. A key removes that limit. It is
-            stored only in this browser and sent only to api.certspotter.com.
+            When crt.sh is slow or unavailable, scans also query CertSpotter.
+            An optional key stays in this browser and goes only to api.certspotter.com.
+            Firefox asks before using a saved key. Declining uses the free tier.
           </span>
           <input
             type="password"
@@ -135,7 +135,7 @@
               <span class="text-xs font-medium text-fg">Report a bug or send feedback</span>
               <ExternalLink class="w-2.5 h-2.5 text-fg-muted opacity-70" />
             </span>
-            <span class="block text-[10px] text-fg-muted mt-0.5">Opens a GitHub issue prefilled with your extension version and browser. Nothing is sent until you submit it.</span>
+            <span class="block text-[10px] text-fg-muted mt-0.5">Opens a GitHub draft with your browser and extension versions in the link. You choose whether to post it.</span>
           </span>
         </a>
         <p class="text-[10px] text-fg-muted px-2.5 mt-1">
@@ -151,7 +151,7 @@
 
       <div class="pt-2 border-t border-line">
         <p class="text-[10px] text-fg-muted leading-relaxed px-1">
-          Every lookup goes straight from your browser to public DNS and registry services. Nothing is sent to LDNS. See the
+          Your browser contacts lookup providers and the servers you check directly. Opening a full report shares the hostname with ldns.com. See the
           <a
             class="text-primary-400 hover:text-primary-300 inline-flex items-center gap-0.5"
             href="https://ldns.com/extension/privacy"

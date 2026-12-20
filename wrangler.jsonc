@@ -11,7 +11,7 @@
 	"name": "ldns2",
 	"main": "ldns2/.svelte-kit/cloudflare/_worker.js",
 	"compatibility_date": "2025-04-30",
-	"compatibility_flags": ["nodejs_compat"],
+	"compatibility_flags": ["nodejs_compat", "enable_request_signal"],
 	"assets": {
 		"binding": "ASSETS",
 		"directory": "ldns2/.svelte-kit/cloudflare"

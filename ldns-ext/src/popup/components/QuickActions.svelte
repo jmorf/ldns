@@ -10,41 +10,40 @@
 
   interface Action {
     label: string;
-    href: (domain: string) => string;
+    path: string;
   }
-
-  const base = (d: string, sub = '') => `https://ldns.com/${encodeURIComponent(d)}${sub}`;
 
   const ACTIONS: Record<Props['tab'], Action[]> = {
     dns: [
-      { label: 'Full DNS report', href: (d) => base(d) },
-      { label: 'A records', href: (d) => base(d, '/a') },
-      { label: 'NS', href: (d) => base(d, '/ns') },
-      { label: 'TXT', href: (d) => base(d, '/txt') },
-      { label: 'Propagation', href: (d) => base(d, '/propagation') }
+      { label: 'Full DNS report', path: '' },
+      { label: 'A records', path: '/a' },
+      { label: 'NS', path: '/ns' },
+      { label: 'TXT', path: '/txt' },
+      { label: 'Propagation', path: '/propagation' }
     ],
     rdap: [
-      { label: 'Full RDAP report', href: (d) => base(d, '/rdap') },
-      { label: 'WHOIS view', href: (d) => base(d, '/whois') }
+      { label: 'Full RDAP report', path: '/rdap' },
+      { label: 'WHOIS view', path: '/whois' }
     ],
     email: [
-      { label: 'Email overview', href: (d) => base(d, '/email') },
-      { label: 'MX', href: (d) => base(d, '/mx') },
-      { label: 'SPF', href: (d) => base(d, '/spf') },
-      { label: 'DMARC', href: (d) => base(d, '/dmarc') }
+      { label: 'Email overview', path: '/email' },
+      { label: 'MX', path: '/mx' },
+      { label: 'SPF', path: '/spf' },
+      { label: 'DMARC', path: '/dmarc' }
     ],
     server: [
-      { label: 'Server report', href: (d) => base(d, '/server') },
-      { label: 'IP', href: (d) => base(d, '/ip') },
-      { label: 'Reverse DNS', href: (d) => base(d, '/reverse-dns') },
-      { label: 'Security', href: (d) => base(d, '/security') }
+      { label: 'Server report', path: '/server' },
+      { label: 'IP', path: '/ip' },
+      { label: 'Reverse DNS', path: '/reverse-dns' },
+      { label: 'Security', path: '/security' }
     ],
     subdomains: [
-      { label: 'Subdomain report', href: (d) => base(d, '/subdomains') }
+      { label: 'Subdomain report', path: '/subdomains' }
     ]
   };
 
-  const domain = $derived(extensionState.rootDomain || extensionState.domain);
+  const domain = $derived(tab === 'subdomains' ? extensionState.rootDomain || extensionState.domain : extensionState.domain);
+  const search = $derived(extensionState.endpoint === 'cloudflare' ? '' : '?ep=' + extensionState.endpoint);
   const actions = $derived(ACTIONS[tab]);
 </script>
 
@@ -54,7 +53,7 @@
     <div class="flex flex-wrap gap-1">
       {#each actions as action}
         <a
-          href={action.href(domain)}
+          href={`https://ldns.com/${encodeURIComponent(domain)}${action.path}${search}`}
           target="_blank"
           rel="noopener noreferrer"
           class="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] bg-surface-2 hover:bg-surface-3 border border-line rounded-md text-fg-muted hover:text-fg transition-colors"

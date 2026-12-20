@@ -1,11 +1,7 @@
 /**
  * Per-IP, per-endpoint rate limit. Uses an in-memory map; under Cloudflare's
  * request routing the same client may hit different worker instances so this
- * is a per-instance cap, not a global one. That is good enough for abuse
- * mitigation, every instance still rejects runaway clients within ~1 minute.
- *
- * If we ever need a global ceiling, swap this for a Workers KV namespace with
- * `{ip}:{endpoint}` keys and a numeric counter; the call sites stay identical.
+ * is a per-instance cap.
  */
 
 interface Window {
@@ -15,6 +11,8 @@ interface Window {
 
 const windows = new Map<string, Window>();
 const WINDOW_MS = 60_000;
+// Bound per-isolate memory without evicting live counters under load.
+const MAX_WINDOWS = 50_000;
 
 export interface Limit {
   requestsPerMinute: number;
@@ -27,7 +25,9 @@ export function rateLimit(key: string, limit: Limit = DEFAULT_LIMIT): boolean {
   const now = Date.now();
   const entry = windows.get(key);
 
-  if (!entry || now > entry.resetAt) {
+  if (!entry || now >= entry.resetAt) {
+    gcRateLimits(now);
+    if (windows.size >= MAX_WINDOWS) return false;
     windows.set(key, { count: 1, resetAt: now + WINDOW_MS });
     return true;
   }
@@ -36,8 +36,10 @@ export function rateLimit(key: string, limit: Limit = DEFAULT_LIMIT): boolean {
   return true;
 }
 
-/** Periodic GC. Cheap; called per request. */
-export function gcRateLimits(): void {
-  const now = Date.now();
-  for (const [k, v] of windows) if (now > v.resetAt) windows.delete(k);
+/** Fixed windows expire in insertion order. Stop at the first active entry. */
+export function gcRateLimits(now = Date.now()): void {
+  for (const [key, entry] of windows) {
+    if (now < entry.resetAt) break;
+    windows.delete(key);
+  }
 }

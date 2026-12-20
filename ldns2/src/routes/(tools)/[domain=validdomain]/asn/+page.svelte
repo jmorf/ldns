@@ -1,43 +1,39 @@
 <script lang="ts">
-  import { domain } from '$lib/state.svelte';
-  import { onMount } from 'svelte';
-  import { page } from '$app/stores';
-  import { proxy, type AsnResponse } from '$lib/proxy-client';
-  import SEOToolPage from '$lib/components/SEOToolPage.svelte';
-  import RefreshButton from '$lib/components/RefreshButton.svelte';
-  import ShareButton from '$lib/components/ShareButton.svelte';
-  import SkeletonRows from '$lib/components/SkeletonRows.svelte';
-  import SEO from '$lib/components/SEO.svelte';
-  import { ASN_PAGE } from '$lib/utils/seoContent';
+  import { specialIpLabel } from '@ldns/core/ip';
+  import { getDomain } from '#lib/state.svelte.ts';
+  import { useToolPage } from '#lib/utils/useToolPage.svelte.ts';
+  import { page } from '$app/state';
+  import { proxy, lookupByIp, type AsnResponse } from '#lib/proxy-client.ts';
+  import SEOToolPage from '#lib/components/SEOToolPage.svelte';
+  import RefreshButton from '#lib/components/RefreshButton.svelte';
+  import ShareButton from '#lib/components/ShareButton.svelte';
+  import SkeletonRows from '#lib/components/SkeletonRows.svelte';
+  import SEO from '#lib/components/SEO.svelte';
+  import RpkiCheck from '#lib/components/RpkiCheck.svelte';
+  import { ASN_PAGE } from '#lib/utils/seoContent.ts';
 
+  const domain = getDomain();
+
+  let ips = $state<string[]>([]);
   let results = $state<Record<string, AsnResponse>>({});
   let loading = $state(false);
   let error = $state('');
 
-  async function load() {
-    if (!domain.toolState.dns?.hasData) {
-      try { await domain.lookupDnsRecordsWithToolState('ALL'); } catch { /* show empty state below */ }
+  const { handleRefresh } = useToolPage(async (force) => {
+    loading = true;
+    error = '';
+    results = {};
+    ips = await domain.lookupAddresses();
+    if (ips.length === 0) {
+      error = domain.toolState.dns.error || `No A or AAAA records found for ${domain.name}`;
+    } else {
+      results = await lookupByIp(ips, proxy.asn, domain.signal, force);
     }
-    const ips = [
-      ...((domain.toolState.dns?.data?.A ?? []).map((r: { data: string }) => r.data)),
-      ...((domain.toolState.dns?.data?.AAAA ?? []).map((r: { data: string }) => r.data))
-    ];
-    if (ips.length === 0) { error = `No A or AAAA records found for ${domain.name}`; return; }
-
-    loading = true; error = ''; results = {};
-    await Promise.all(ips.map(async (ip) => {
-      try {
-        const r = await proxy.asn(ip);
-        results = { ...results, [ip]: r };
-      } catch { /* per-IP fail, skip */ }
-    }));
     loading = false;
-  }
-
-  onMount(() => { if (Object.keys(results).length === 0) load(); });
+  }, 'dns');
 </script>
 
-<SEO title="{$page.params.domain} ASN / Origin AS" description="Origin AS number, AS name, country, and announced prefix for every IP returned by {$page.params.domain}." />
+<SEO title="{page.params.domain} ASN / Origin AS" description="Origin AS number, AS name, country, and announced prefix for every IP returned by {page.params.domain}." />
 
 <SEOToolPage
   config={ASN_PAGE}
@@ -47,39 +43,39 @@
 >
   {#snippet actions()}
     <ShareButton />
-    <RefreshButton onClick={load} loading={loading} variant="secondary" />
+    <RefreshButton onClick={handleRefresh} loading={loading} variant="secondary" />
   {/snippet}
 
   {#if loading && Object.keys(results).length === 0}
     <SkeletonRows rows={3} />
-  {:else if Object.keys(results).length > 0}
+  {:else if ips.length > 0}
     <div class="bg-surface border border-line rounded-xl divide-y divide-line">
-      {#each Object.entries(results) as [ip, info]}
+      {#each ips as ip}
+        {const info = $derived(results[ip])}
         <div class="p-4 grid grid-cols-2 md:grid-cols-5 gap-3">
           <div>
             <p class="text-[10px] uppercase tracking-wider text-fg-subtle">IP</p>
             <p class="font-mono text-sm text-fg truncate" title={ip}>{ip}</p>
           </div>
-          <div>
-            <p class="text-[10px] uppercase tracking-wider text-fg-subtle">ASN</p>
-            <p class="font-mono text-sm text-fg">{info.asn ? `AS${info.asn}` : ', '}</p>
-          </div>
-          <div class="md:col-span-2">
-            <p class="text-[10px] uppercase tracking-wider text-fg-subtle">AS Name</p>
-            <p class="text-sm text-fg truncate" title={info.asName ?? ''}>{info.asName ?? ', '}</p>
-          </div>
-          <div>
-            <p class="text-[10px] uppercase tracking-wider text-fg-subtle">Country</p>
-            <p class="font-mono text-sm text-fg">{info.country ?? ', '}</p>
-          </div>
-          {#if info.prefix}
-            <div class="md:col-span-5 -mt-2">
-              <p class="text-[10px] text-fg-subtle">Announced prefix: <span class="font-mono text-fg-muted">{info.prefix}</span></p>
+          {#if info?.asn}
+            <div class="col-span-2 md:col-span-4 space-y-2">
+              {#each info.origins ?? [info.asn] as asn}
+                <div>
+                  <p class="text-sm text-fg">
+                    <span class="font-mono">AS{asn}</span>
+                    {#if asn === info.asn && info.asName} · {info.asName}{/if}
+                  </p>
+                  {#if info.prefix}<RpkiCheck {asn} prefix={info.prefix} />{/if}
+                </div>
+              {/each}
+              {#if info.country}<p class="text-xs text-fg-muted">Prefix registration country · {info.country}</p>{/if}
             </div>
+          {:else}
+            <p class="text-sm text-fg-muted md:col-span-4">{specialIpLabel(ip) || 'Origin unavailable'}</p>
           {/if}
         </div>
       {/each}
     </div>
-    <p class="text-[10px] text-fg-subtle text-center mt-4">Origin lookup via Team Cymru DNS service · cached 1 hour at the edge.</p>
+    <p class="text-[10px] text-fg-subtle text-center mt-4">Origins via Team Cymru DNS · cached for up to 24 hours. RPKI checks send the selected prefix and ASN to RIPEstat.</p>
   {/if}
 </SEOToolPage>

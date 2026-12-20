@@ -1,6 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { domain, queryConfig } from './state.svelte';
+import { DomainName, QueryConfig } from './state.svelte';
 import { clearRdapBootstrapCache } from '@ldns/core';
+
+let domain = new DomainName('');
+const queryConfig = new QueryConfig();
 
 // ─── Helpers ─────────────────────────────────────────────────────
 
@@ -44,66 +47,66 @@ function jsonResponse(data: unknown, status = 200): Response {
 
 describe('domain validation', () => {
     beforeEach(() => {
-        domain.name = '';
+        domain = new DomainName('');
     });
 
     it('isValid returns false for empty name', () => {
-        domain.name = '';
+        domain = new DomainName('');
         expect(domain.isValid).toBe(false);
     });
 
     it('isValid returns true for valid domain', () => {
-        domain.name = 'example.com';
+        domain = new DomainName('example.com');
         expect(domain.isValid).toBe(true);
     });
 
     it('isValid returns true for subdomain', () => {
-        domain.name = 'sub.example.com';
+        domain = new DomainName('sub.example.com');
         expect(domain.isValid).toBe(true);
     });
 
     it('extracts TLD correctly', () => {
-        domain.name = 'example.com';
+        domain = new DomainName('example.com');
         expect(domain.tld).toBe('com');
     });
 
     it('extracts TLD for country-code domains', () => {
-        domain.name = 'example.co.uk';
+        domain = new DomainName('example.co.uk');
         expect(domain.tld).toBe('co.uk');
     });
 
     it('extracts SLD correctly', () => {
-        domain.name = 'example.com';
+        domain = new DomainName('example.com');
         expect(domain.sld).toBe('example');
     });
 
     it('extracts subdomain correctly', () => {
-        domain.name = 'blog.example.com';
+        domain = new DomainName('blog.example.com');
         expect(domain.subdomain).toBe('blog');
     });
 
     it('returns empty subdomain for apex domain', () => {
-        domain.name = 'example.com';
+        domain = new DomainName('example.com');
         expect(domain.subdomain).toBe('');
     });
 
     it('extracts nested subdomain', () => {
-        domain.name = 'a.b.example.com';
+        domain = new DomainName('a.b.example.com');
         expect(domain.subdomain).toBe('a.b');
     });
 
     it('extracts rootDomain correctly', () => {
-        domain.name = 'sub.example.com';
+        domain = new DomainName('sub.example.com');
         expect(domain.rootDomain).toBe('example.com');
     });
 
     it('rootDomain equals name for apex domain', () => {
-        domain.name = 'example.com';
+        domain = new DomainName('example.com');
         expect(domain.rootDomain).toBe('example.com');
     });
 
     it('returns empty strings for empty name', () => {
-        domain.name = '';
+        domain = new DomainName('');
         expect(domain.tld).toBe('');
         expect(domain.sld).toBe('');
         expect(domain.subdomain).toBe('');
@@ -118,7 +121,7 @@ describe('lookupDnsRecordsWithToolState', () => {
 
     beforeEach(() => {
         originalFetch = globalThis.fetch;
-        domain.name = 'example.com';
+        domain = new DomainName('example.com');
         domain.resetToolState('dns');
     });
 
@@ -197,7 +200,7 @@ describe('lookupDnsRecordsWithToolState', () => {
     });
 
     it('returns null for invalid domain', async () => {
-        domain.name = '';
+        domain = new DomainName('');
         const result = await domain.lookupDnsRecordsWithToolState('A');
         expect(result).toBeNull();
         expect(domain.toolState.dns.error).toBe('Invalid domain');
@@ -214,15 +217,180 @@ describe('lookupDnsRecordsWithToolState', () => {
         expect(result!.NS[0].data).toBe('ns1.example.com');
     });
 
-    it('handles fetch errors gracefully per query', async () => {
-        globalThis.fetch = vi.fn(() => Promise.reject(new Error('Network error')));
-
-        // Individual query errors are caught and return empty arrays
-        const result = await domain.lookupDnsRecordsWithToolState('A');
-        expect(result).not.toBeNull();
-        expect(result!.A).toHaveLength(0);
-        expect(domain.toolState.dns.loading).toBe(false);
+    it('keeps successful answers when another type fails', async () => {
+        globalThis.fetch = mockFetch({
+            'type=A': () => jsonResponse(dnsJsonResponse([{ data: '192.0.2.1', TTL: 60, type: 1 }])),
+            'type=NS': () => Promise.reject(new Error('Network error'))
+        });
+        const result = await domain.lookupDnsRecordsWithToolState(['A', 'NS']);
+        expect(result?.A[0].data).toBe('192.0.2.1');
+        expect(result?.NS).toEqual([]);
         expect(domain.toolState.dns.hasData).toBe(true);
+    });
+
+    it('reports an outage separately from an empty DNS response', async () => {
+        globalThis.fetch = vi.fn(() => Promise.reject(new Error('Network error')));
+        expect(await domain.lookupDnsRecordsWithToolState('A')).toBeNull();
+        expect(domain.toolState.dns.loading).toBe(false);
+        expect(domain.toolState.dns.hasData).toBe(false);
+        expect(domain.toolState.dns.error).toContain('Cloudflare');
+    });
+
+    it('only queries address types and reuses positive answers across pages', async () => {
+        globalThis.fetch = mockFetch({
+            'type=AAAA': () => jsonResponse(dnsJsonResponse([{ data: '2001:db8::1', TTL: 60, type: 28 }])),
+            'type=A': () => jsonResponse(dnsJsonResponse([{ data: '192.0.2.1', TTL: 60, type: 1 }]))
+        });
+        await domain.lookupDnsRecordsWithToolState('A');
+        expect(await domain.lookupAddresses()).toEqual(['192.0.2.1', '2001:db8::1']);
+        expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+        expect(domain.dnsCheckedAt).toEqual(expect.any(Number));
+        expect(domain.cachedTypes).toEqual(['A']);
+        await domain.lookupAddresses();
+        expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+        expect(domain.dnsCheckedAt).toBeNull();
+        expect(domain.cachedTypes).toEqual(['A', 'AAAA']);
+        domain.resetToolState('dns');
+        await domain.lookupAddresses();
+        expect(globalThis.fetch).toHaveBeenCalledTimes(4);
+    });
+
+    it('isolates answers by domain, resolver and subdomain', async () => {
+        globalThis.fetch = mockFetch({
+            'type=TXT': () => jsonResponse(dnsJsonResponse([{ data: 'value', TTL: 60, type: 16 }]))
+        });
+        await domain.lookupDnsRecordsWithToolState('TXT');
+        await domain.lookupDnsRecordsWithToolState('TXT', '_dmarc');
+        await domain.lookupDnsRecordsWithToolState('TXT', undefined, 'google');
+        const other = new DomainName('example.net');
+        await other.lookupDnsRecordsWithToolState('TXT');
+        expect(globalThis.fetch).toHaveBeenCalledTimes(4);
+    });
+
+    it('expires answers at the shortest TTL and never caches empty responses', async () => {
+        const now = vi.spyOn(Date, 'now').mockReturnValue(1000);
+        try {
+            globalThis.fetch = mockFetch({
+                'type=A': () => jsonResponse(dnsJsonResponse([
+                    { data: '192.0.2.1', TTL: 60, type: 1 },
+                    { data: '192.0.2.2', TTL: 2, type: 1 }
+                ]))
+            });
+            await domain.lookupDnsRecordsWithToolState(['A', 'NS']);
+            now.mockReturnValue(2000);
+            await domain.lookupDnsRecordsWithToolState(['A', 'NS']);
+            expect(globalThis.fetch).toHaveBeenCalledTimes(3);
+            now.mockReturnValue(3000);
+            await domain.lookupDnsRecordsWithToolState('A');
+            expect(globalThis.fetch).toHaveBeenCalledTimes(4);
+        } finally {
+            now.mockRestore();
+        }
+    });
+
+    it('uses the original address responses for aliases and does not reuse a zero TTL', async () => {
+        globalThis.fetch = vi.fn(async () => jsonResponse({ Status: 0, Answer: [
+            { name: 'example.com.', data: 'edge.example.net.', type: 5, TTL: 60 },
+            { name: 'edge.example.net.', data: '192.0.2.1', type: 1, TTL: 0 }
+        ] }));
+        expect(await domain.lookupAddresses()).toEqual(['192.0.2.1']);
+        expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+        expect(domain.toolState.dns.data?.CNAME).toEqual([
+            { owner: 'example.com', data: 'edge.example.net', type: 5, ttl: 60 }
+        ]);
+        expect(domain.toolState.dns.data?.A[0]).toMatchObject({ owner: 'edge.example.net', ttl: 0 });
+        await domain.lookupDnsRecordsWithToolState('A');
+        expect(globalThis.fetch).toHaveBeenCalledTimes(3);
+        expect(domain.dnsChanges).toBeNull();
+    });
+
+    it('compares manual refreshes against the last successful answer for each type', async () => {
+        domain = new DomainName('example.com');
+        let phase = 0;
+        const lookup = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+            const v6 = new URL(String(url)).searchParams.get('type') === 'AAAA';
+            if ((v6 && phase === 1) || phase === 2) return jsonResponse({ Status: 2, Comment: 'Network issue' });
+            return jsonResponse(dnsJsonResponse([{
+                type: v6 ? 28 : 1, TTL: 90 - phase, data: v6 ? '2001:db8::' + phase : '192.0.2.1'
+            }]));
+        });
+        globalThis.fetch = lookup;
+        await domain.lookupAddresses();
+        expect(domain.dnsChanges).toBeNull();
+        expect(lookup.mock.calls[0][1]?.cache).not.toBe('no-store');
+
+        phase = 1;
+        domain.resetToolState('dns');
+        await domain.lookupAddresses();
+        expect(lookup.mock.calls[2][1]?.cache).toBe('no-store');
+        expect(domain.dnsChanges).toEqual({ added: [], removed: [] });
+        expect(domain.dnsIssues.AAAA.status).toBe('unavailable');
+        expect(domain.dnsIssues.AAAA.message).toContain('Network issue');
+
+        phase = 2;
+        domain.resetToolState('dns');
+        await domain.lookupAddresses();
+        expect(domain.toolState.dns.error).toContain('SERVFAIL');
+        expect(domain.dnsChanges).toBeNull();
+
+        phase = 3;
+        domain.resetToolState('dns');
+        await domain.lookupAddresses();
+        expect(domain.dnsChanges).toMatchObject({
+            added: [{ type: 'AAAA', data: '2001:db8::3' }],
+            removed: [{ type: 'AAAA', data: '2001:db8::0' }]
+        });
+        expect(domain.dnsIssues).toEqual({});
+        expect(lookup).toHaveBeenCalledTimes(8);
+    });
+
+    it('does not compare different resolvers or request scopes', async () => {
+        globalThis.fetch = mockFetch({});
+        await domain.lookupAddresses();
+        domain.resetToolState('dns');
+        await domain.lookupDnsRecordsWithToolState('A');
+        expect(domain.dnsChanges).toBeNull();
+        domain.resetToolState('dns');
+        await domain.lookupDnsRecordsWithToolState('A', undefined, 'google');
+        expect(domain.dnsChanges).toBeNull();
+        expect(domain.dnsIssues.A.status).toBe('nxdomain');
+    });
+
+    it('keeps partial resolver failures in the comparison report', async () => {
+        globalThis.fetch = vi.fn(async url => {
+            const { hostname, searchParams } = new URL(String(url));
+            return jsonResponse({ Status: hostname === 'dns.google' && searchParams.get('type') === 'AAAA' ? 2 : 0 });
+        });
+        const report = await domain.lookupPropagation();
+        expect(report?.issues.google.AAAA.status).toBe('unavailable');
+        expect(report?.issues.google.A).toBeUndefined();
+        expect(report?.unreachable).toEqual([]);
+    });
+
+    it('cancels superseded lookups and ignores results that arrive late', async () => {
+        let finish!: (response: Response) => void;
+        let signal: AbortSignal | undefined;
+        globalThis.fetch = vi.fn(async (url, init) => {
+            if (String(url).includes('type=NS')) {
+                signal = init?.signal ?? undefined;
+                return new Promise<Response>(resolve => { finish = resolve; });
+            }
+            return jsonResponse(emptyDnsResponse());
+        });
+        const old = domain.lookupDnsRecordsWithToolState('NS');
+        await domain.lookupDnsRecordsWithToolState('A');
+        expect(signal?.aborted).toBe(true);
+        finish(jsonResponse(dnsJsonResponse([{ data: 'old.example.com', TTL: 60, type: 2 }])));
+        expect(await old).toBeNull();
+        expect(domain.toolState.dns.data).toEqual({ A: [] });
+    });
+
+    it('never sends new lookups after leaving the domain', async () => {
+        globalThis.fetch = mockFetch({});
+        domain.cancel();
+        expect(domain.signal.aborted).toBe(true);
+        expect(await domain.lookupDnsRecordsWithToolState('A')).toBeNull();
+        expect(globalThis.fetch).not.toHaveBeenCalled();
     });
 });
 
@@ -248,7 +416,7 @@ describe('lookupRdap', () => {
 
     beforeEach(() => {
         originalFetch = globalThis.fetch;
-        domain.name = 'example.com';
+        domain = new DomainName('example.com');
         domain.resetToolState('rdap');
         // The bootstrap file is memoized module-wide; isolate each test.
         clearRdapBootstrapCache();
@@ -320,7 +488,7 @@ describe('lookupRdap', () => {
     });
 
     it('explains TLDs with no RDAP service', async () => {
-        domain.name = 'example.de';
+        domain = new DomainName('example.de');
         mockRdap(() => jsonResponse({}));
 
         const result = await domain.lookupRdap();
@@ -338,11 +506,11 @@ describe('lookupRdap', () => {
         expect(result!.status).toEqual([]);
         expect(result!.nameservers).toEqual([]);
         expect(result!.registrar).toBeNull();
-        expect(result!.dnssecEnabled).toBe(false);
+        expect(result!.dnssecEnabled).toBeNull();
     });
 
     it('returns null for invalid domain', async () => {
-        domain.name = '';
+        domain = new DomainName('');
         const result = await domain.lookupRdap();
         expect(result).toBeNull();
     });
@@ -355,7 +523,7 @@ describe('lookupEmailRecords', () => {
 
     beforeEach(() => {
         originalFetch = globalThis.fetch;
-        domain.name = 'example.com';
+        domain = new DomainName('example.com');
         domain.resetToolState('email');
     });
 
@@ -428,7 +596,7 @@ describe('lookupEmailRecords', () => {
     });
 
     it('returns null for invalid domain', async () => {
-        domain.name = '';
+        domain = new DomainName('');
         const result = await domain.lookupEmailRecords();
         expect(result).toBeNull();
     });
@@ -441,7 +609,7 @@ describe('SPF parsing', () => {
 
     beforeEach(() => {
         originalFetch = globalThis.fetch;
-        domain.name = 'example.com';
+        domain = new DomainName('example.com');
         domain.resetToolState('email');
     });
 
@@ -491,7 +659,7 @@ describe('DMARC parsing', () => {
 
     beforeEach(() => {
         originalFetch = globalThis.fetch;
-        domain.name = 'example.com';
+        domain = new DomainName('example.com');
         domain.resetToolState('email');
     });
 
@@ -584,6 +752,13 @@ describe('resetToolState', () => {
 describe('queryConfig', () => {
     it('defaults to cloudflare endpoint', () => {
         expect(queryConfig.endpoint).toBe('cloudflare');
+    });
+
+    it('only forwards supported, non-default resolvers to other tools', () => {
+        expect(new DomainName('example.com', 'google').queryConfig.search).toBe('?ep=google');
+        expect(new DomainName('example.com', 'dns-sb').queryConfig.search).toBe('?ep=dns-sb');
+        expect(new DomainName('example.com', 'cloudflare').queryConfig.search).toBe('');
+        expect(new DomainName('example.com', 'unknown').queryConfig.search).toBe('');
     });
 
     it('returns correct cloudflare URL', () => {

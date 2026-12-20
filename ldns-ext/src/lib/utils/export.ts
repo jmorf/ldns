@@ -1,4 +1,5 @@
 import { extensionState } from '$lib/state/extension-state.svelte';
+import { csvCell } from '@ldns/core/csv';
 import { RECORD_TYPE_ORDER } from '@ldns/core/constants';
 import { generateZoneFile } from '@ldns/core/zone-file';
 import type { DnsData, DnsRecordResult } from '@ldns/core/types';
@@ -9,6 +10,8 @@ interface FullExport {
   exportedAt: string;
   appVersion: string;
   dns: unknown;
+  dnsIssues: unknown;
+  dnsCheckedAt: string | null;
   rdap: unknown;
   email: unknown;
   server: unknown;
@@ -28,6 +31,8 @@ export function buildExport(): FullExport {
     exportedAt: new Date().toISOString(),
     appVersion: __APP_VERSION__,
     dns: extensionState.dnsState.data,
+    dnsIssues: extensionState.dnsIssues,
+    dnsCheckedAt: extensionState.dnsCheckedAt ? new Date(extensionState.dnsCheckedAt).toISOString() : null,
     rdap: extensionState.rdapState.data,
     email: extensionState.emailState.data,
     server: extensionState.serverState.data,
@@ -54,26 +59,14 @@ export function downloadJson(): void {
   downloadBlob(blob, `ldns-${extensionState.domain || 'lookup'}-${Date.now()}.json`);
 }
 
-export function csvCell(value: string): string {
-  // Neutralise spreadsheet formula injection: Excel / Sheets execute a cell
-  // that begins with = + - @ (or a leading tab / CR that some parsers strip).
-  // DNS and TXT record values are attacker-controlled, so prefix those with a
-  // single quote so they're treated as literal text when the CSV is opened.
-  let v = value;
-  if (/^[=+\-@\t\r]/.test(v)) v = `'${v}`;
-  // Quote if the value contains comma, quote, or newline; double up internal quotes.
-  if (/[",\n\r]/.test(v)) return `"${v.replace(/"/g, '""')}"`;
-  return v;
-}
-
 function dnsToCsv(data: DnsData): string {
-  const header = ['type', 'data', 'ttl'];
+  const header = ['type', 'data', 'ttl', 'owner'];
   const rows: string[] = [header.join(',')];
   const orderedTypes = RECORD_TYPE_ORDER;
   const seen = new Set<string>();
   const emit = (type: string, records: DnsRecordResult[]) => {
     for (const r of records) {
-      rows.push([csvCell(type), csvCell(r.data), csvCell(String(r.ttl))].join(','));
+      rows.push([csvCell(type), csvCell(r.data), csvCell(String(r.ttl)), csvCell(r.owner ?? extensionState.domain)].join(','));
     }
   };
   for (const type of orderedTypes) {
@@ -99,7 +92,7 @@ export function downloadDnsCsv(): void {
 export function downloadZoneFile(): void {
   const data = extensionState.dnsState.data;
   if (!data) return;
-  const domain = extensionState.rootDomain || extensionState.domain;
+  const domain = extensionState.domain;
   const zone = generateZoneFile(domain, data);
   const blob = new Blob([zone], { type: 'text/plain;charset=utf-8' });
   downloadBlob(blob, `${domain}.zone`);

@@ -1,26 +1,28 @@
 <script lang="ts">
-  import { domain } from '$lib/state.svelte';
+  import { getDomain } from '#lib/state.svelte.ts';
   import { onMount } from 'svelte';
-  import { page } from '$app/stores';
-  import { proxy, type HeadersResponse } from '$lib/proxy-client';
-  import SEOToolPage from '$lib/components/SEOToolPage.svelte';
-  import RefreshButton from '$lib/components/RefreshButton.svelte';
-  import ShareButton from '$lib/components/ShareButton.svelte';
-  import SkeletonRows from '$lib/components/SkeletonRows.svelte';
-  import SEO from '$lib/components/SEO.svelte';
-  import CopyButton from '$lib/components/CopyButton.svelte';
-  import { HEADERS_PAGE } from '$lib/utils/seoContent';
+  import { page } from '$app/state';
+  import { proxy, type HeadersResponse } from '#lib/proxy-client.ts';
+  import SEOToolPage from '#lib/components/SEOToolPage.svelte';
+  import RefreshButton from '#lib/components/RefreshButton.svelte';
+  import ShareButton from '#lib/components/ShareButton.svelte';
+  import SkeletonRows from '#lib/components/SkeletonRows.svelte';
+  import SEO from '#lib/components/SEO.svelte';
+  import CopyButton from '#lib/components/CopyButton.svelte';
+  import { HEADERS_PAGE } from '#lib/utils/seoContent.ts';
+
+  const domain = getDomain();
 
   let result = $state<HeadersResponse | null>(null);
   let loading = $state(false);
   let error = $state('');
   let filter = $state('');
 
-  async function load() {
+  async function load(force = false) {
     loading = true;
     error = '';
     try {
-      result = await proxy.headers(domain.name);
+      result = await proxy.headers(domain.name, { signal: domain.signal, force });
     } catch (e) {
       error = e instanceof Error ? e.message : 'Headers lookup failed';
     } finally {
@@ -41,7 +43,7 @@
   });
 </script>
 
-<SEO title="{$page.params.domain} HTTP Response Headers" description="Inspect every HTTP response header returned by {$page.params.domain}." />
+<SEO title="{page.params.domain} HTTP Response Headers" description="Inspect public HTTP response headers returned by {page.params.domain}." />
 
 <SEOToolPage
   config={HEADERS_PAGE}
@@ -51,13 +53,16 @@
 >
   {#snippet actions()}
     <ShareButton />
-    <RefreshButton onClick={load} loading={loading} variant="secondary" />
+    <RefreshButton onClick={() => load(true)} loading={loading} variant="secondary" />
   {/snippet}
 
   {#if loading && !result}
     <SkeletonRows rows={6} />
   {:else if result}
     <div class="space-y-3">
+      <p class="text-xs text-fg-muted break-all">
+        HTTP {result.status} · {result.url} · Cookies omitted {#if result.observedAt}· Checked {new Date(result.observedAt).toLocaleString()}{/if}
+      </p>
       <input
         bind:value={filter}
         placeholder="Filter headers…"

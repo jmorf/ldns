@@ -1,86 +1,55 @@
-# Privacy Policy for LDNS - DNS & Domain Tools
+# Privacy policy for LDNS DNS & Domain Tools
 
-**Last Updated:** 2026-08-10
+Updated December 20, 2026
 
-## Overview
+LDNS runs in Chrome and Firefox. The extension has no lookup backend, analytics, advertising or account system. Your browser contacts DNS resolvers, public data services and the sites you ask it to inspect directly.
 
-LDNS is a browser extension that provides DNS, WHOIS/RDAP, email security, server, and subdomain lookups. It is built to protect your privacy and to be transparent about every place a piece of data could leave your browser.
+## When a lookup runs
 
-## What LDNS does not collect
+Opening the popup starts a DNS lookup for the active HTTP or HTTPS tab when it has a supported domain. A manual lookup can be restored for five minutes if you return to the same domain or open the popup on a tab without a web domain. While the optional side panel follows your active tab, it looks up new hostnames using the selected tool and any enabled resolver comparison.
 
-- Does **not** collect any personal information
-- Does **not** track your browsing history
-- Does **not** use analytics or tracking services
-- Does **not** require an account
-- Does **not** sell or share data with third parties
+A lookup uses the hostname. LDNS discards the path, query string and credentials from a pasted web address or active tab URL. Services receive the names or addresses needed for each check and can see your connection's IP address.
 
-## What stays on your device
+## Services used
 
-The following data is stored locally using the browser's storage API and never leaves your machine:
+| Action | What the browser sends |
+|--------|------------------------|
+| DNS | Record queries to your selected resolver, Cloudflare DNS, Google Public DNS or DNS.SB. Compare mode queries all three. |
+| IP details in DNS | Reverse DNS uses your chosen resolver. Public IP addresses are also checked with Team Cymru via Cloudflare DNS. |
+| CAA check | When CAA records exist, LDNS requests certificate information from crt.sh for the selected hostname. A parent CAA check uses your selected resolver when you request it. |
+| RDAP | LDNS downloads the public IANA directory and requests the root domain from its registry. DNSSEC checks use Google if selected, otherwise Cloudflare. |
+| Email | Mail, SPF, DMARC, BIMI, MTA-STS, TLS-RPT and DKIM queries through your selected DNS resolver. SPF records can refer to additional domains. DMARC checks can query parent domains. |
+| Server | HTTP requests to the target and its redirects to inspect headers. HTTPS is the default. LDNS sends the first public IP address to ipwho.is for an approximate location. The tab also checks security.txt, robots.txt and the domain's status on hstspreload.org. |
+| Route validation | When you request an RPKI check, LDNS sends the network prefix and origin ASN to RIPEstat. |
+| Subdomain scan | LDNS sends the root domain to crt.sh. If it is slow or unavailable, LDNS also queries api.certspotter.com. An optional CertSpotter API key goes only to that service. Firefox requests consent before using the key. If you decline, the scan continues without the key. |
 
-- **Recent searches**. The last 10 domains you've looked up, for convenience
-- **Preferences**: selected DNS provider and theme
-- **Settings**: UI preferences (side-panel mode, fun loading messages, grain overlay)
-- **In-memory query cache**: short-lived (≤30s) cache of the most recent lookup, cleared when the popup closes
+RDAP, Email and Server lookups start when you open those tabs or request a full JSON export. Comparison and subdomain scans require separate actions. DNS records, zone files and JSON downloads are generated locally.
 
-You can clear recent searches at any time from inside the extension.
+## What stays in the browser
 
-## Third-party services LDNS contacts
+- Local storage holds up to ten recent searches, your resolver, theme and display settings, the optional CertSpotter key, and counters for the review prompt.
+- Browser session storage remembers the last lookup and the active tab's hostname for reopening the popup.
+- Each popup or side panel reuses up to 128 results in memory. Reuse lasts up to one hour. The previous DNS answers for this lookup stay in memory for comparison on refresh. Closing that popup or side panel clears its in-memory cache.
 
-When you perform a lookup, the queried **domain name** (and only the domain name) is sent to one or more of the following endpoints. No additional information is included.
+In private browsing, LDNS skips recent searches, saved session lookups and review counters. Direct lookup requests still run.
 
-| Service | When | Purpose | Privacy Policy |
-|---------|------|---------|----------------|
-| Cloudflare DNS (`cloudflare-dns.com`) | DNS queries | DoH lookups for A/AAAA/MX/TXT/etc. | [cloudflare.com/privacypolicy](https://www.cloudflare.com/privacypolicy/) |
-| Google Public DNS (`dns.google`) | When selected | DoH lookups | [policies.google.com/privacy](https://policies.google.com/privacy) |
-| DNS.SB (`doh.dns.sb`) | When selected | DoH lookups | [dns.sb/privacy](https://dns.sb/privacy/) |
-| RDAP.org (`rdap.org`) | RDAP lookup | Modern WHOIS replacement | Public RDAP bootstrap |
-| crt.sh | Subdomain discovery | Certificate Transparency logs | [crt.sh/about](https://crt.sh) |
-| Team Cymru (`asn.cymru.com`) | ASN/origin lookup | IP-to-ASN mapping (DNS-only) | [team-cymru.com](https://www.team-cymru.com) |
-| Target server (any URL) | Server-info tab | HTTP HEAD/GET to read response headers |, |
-| HSTS preload list (`hstspreload.org`) | HSTS check | Public preload database | [hstspreload.org](https://hstspreload.org) |
+Use **Clear** in Recent searches to remove the list and the saved session lookup. Remove a CertSpotter key by clearing the field in Settings. Uninstalling the extension removes its stored preferences.
 
-## LDNS servers are never contacted
+## Browser permissions
 
-The extension makes **no requests to `ldns.com` or any other LDNS-owned server**. Every lookup goes directly from your browser to the public services listed above. There is no backend, no telemetry, and no account.
+| Permission | Purpose |
+|------------|---------|
+| `activeTab` | Read the active tab's URL for the initial lookup. |
+| `storage` | Save settings, recent searches and session data. |
+| `sidePanel` | Open LDNS in the Chrome side panel. Firefox provides a sidebar. |
+| HTTP and HTTPS host permissions | Fetch public data and inspect web servers across domains. The extension injects no scripts into the pages you visit. |
 
-The extension does contain links to ldns.com (the header logo and the per-tab "view full report" chips). Those are ordinary links. Nothing is sent unless you click one, which opens the site in a new tab like any other link.
+LDNS uses DNS over HTTPS. Both manifests restrict scripts to packaged code and block embedded objects. Firefox discloses hostname lookups as browsing activity and the optional CertSpotter key as authentication information.
 
-## Host permissions
+## Links you open
 
-The extension declares specific host permissions for the named services above, plus `<all_urls>`. The latter is required so the **Server Info** tab can fetch headers from any domain you look up. It is only used during an active lookup; no background or page-content access happens.
-
-## Permissions explained
-
-| Permission | Why |
-|------------|-----|
-| `activeTab` | Read the current tab's URL to auto-populate the domain field |
-| `storage` | Save your preferences and recent searches locally |
-| `sidePanel` | (Chrome) Open LDNS in the browser side panel when you enable side-panel mode |
-| `host_permissions` | Query DNS providers and fetch server information |
-
-## Data security
-
-- All DNS queries use encrypted DNS-over-HTTPS (DoH)
-- Manifest V3 with a strict Content Security Policy (`script-src 'self'; object-src 'self'`)
-- No data is transmitted to LDNS servers, ever. There is no backend to send it to
-- Preferences are stored using the browser's secure local storage API
-
-## Your rights
-
-You can:
-- Clear your recent searches at any time within the extension
-- Uninstall the extension to remove all locally stored data
-- Use the extension without any account or registration
-
-## Changes to this policy
-
-This privacy policy may be updated from time to time. Any changes will be reflected in the "Last Updated" date above.
+Opening a report on ldns.com shares the hostname and any nondefault resolver with the site. Opening the GitHub feedback link sends the browser and extension versions in the draft URL. Posting an issue requires a separate action.
 
 ## Contact
 
-For privacy concerns or questions, please visit [ldns.com](https://ldns.com).
-
----
-
-**Summary:** LDNS is a privacy-focused tool. It sends nothing to LDNS-owned servers. Every DNS, RDAP and CT-log query goes directly to the corresponding public service. There is no backend, no account, and no telemetry.
+For privacy questions, visit [ldns.com](https://ldns.com).

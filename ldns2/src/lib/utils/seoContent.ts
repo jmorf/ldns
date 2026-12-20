@@ -42,32 +42,32 @@ export const MX_PAGE: SEOPageConfig = {
     slug: 'mx',
     recordType: 'MX',
     title: (d) => `${d} MX Lookup: Mail Server Records`,
-    description: (d) => `MX lookup for ${d}. Find which mail servers handle email delivery for ${d}, their priorities, and which email provider ${d} uses.`,
+    description: (d) => `Look up published MX records and delivery priorities for ${d}.`,
     h1: (d) => `${d} MX Lookup`,
-    intro: (d) => `Use this MX lookup tool to see where email for ${d} is delivered. MX (Mail Exchange) records specify which mail servers accept email for ${d} and in what priority order.`,
-    landingDescription: 'Free MX lookup tool: find mail servers, check MX record priorities, and identify email providers for any domain. Instant results, no install required.',
+    intro: (d) => `Check which mail exchangers ${d} publishes and in what order senders should try them.`,
+    landingDescription: 'Look up mail exchangers, priorities and TTL values for any domain.',
     sections: (d) => [
         {
             heading: `What Are ${d}'s MX Records?`,
             paragraphs: [
                 `MX records for ${d} specify which mail servers are responsible for accepting email messages sent to @${d} addresses. Each MX record contains a priority number and a mail server hostname. The priority determines which server is tried first: lower numbers indicate higher priority.`,
-                `When you send an email to someone at ${d}, your mail server performs a DNS lookup for ${d}'s MX records. It then attempts delivery to the highest-priority (lowest-numbered) server first. If that server is unavailable, it falls back to servers with higher priority numbers, ensuring reliable email delivery for ${d}.`,
-                `Examining ${d}'s MX records reveals which email provider handles mail for the domain. This is useful for verifying email configuration, troubleshooting delivery issues, or simply understanding ${d}'s email infrastructure.`,
+                `Senders try lower priority numbers first. Higher numbers identify fallback targets.`,
+                `MX hostnames can suggest which provider receives mail. An inbound gateway may forward mail to a different service.`,
             ],
         },
         {
             heading: 'How MX Priority Works',
             paragraphs: [
-                `MX priority values determine the order in which mail servers are contacted. A domain with MX records at priority 10 and 20 will receive mail at the priority-10 server first. If that server is down or unreachable, the sending server automatically falls back to the priority-20 server.`,
-                `Multiple MX records with the same priority value enable round-robin load balancing, distributing email traffic evenly across several servers. This is common with large email providers like Google Workspace and Microsoft 365, which use multiple servers at the same priority level to handle high volumes of mail.`,
-                `If ${d} has multiple MX records, the priority values indicate which server is the primary mail handler and which ones serve as backups. A well-configured domain should have at least two MX records at different priorities for redundancy.`,
+                `For priorities 10 and 20, senders try the target with priority 10 first.`,
+                `Senders may choose among equal-priority targets. Traffic distribution can vary.`,
+                `A single target can resolve to multiple addresses. The number of MX records alone cannot show redundancy.`,
             ],
         },
         {
             heading: `How to Identify ${d}'s Email Provider`,
             paragraphs: [
-                `You can determine which email service ${d} uses by examining the hostnames in its MX records. Google Workspace uses servers like aspmx.l.google.com, Microsoft 365 uses *.mail.protection.outlook.com, Amazon SES uses inbound-smtp.*.amazonaws.com, and Zoho Mail uses mx.zoho.com.`,
-                `Knowing ${d}'s email provider is useful for IT administrators configuring email delivery, security researchers assessing a domain's infrastructure, or business analysts understanding a company's technology stack. The MX records provide a definitive answer to the question "who handles email for ${d}?"`,
+                `MX hostnames suggest which email service ${d} uses. Google Workspace uses servers like aspmx.l.google.com, Microsoft 365 uses *.mail.protection.outlook.com, Amazon SES uses inbound-smtp.*.amazonaws.com, and Zoho Mail uses mx.zoho.com.`,
+                `Compare these records with the hostnames supplied by your mail provider.`,
             ],
         },
         {
@@ -80,10 +80,10 @@ export const MX_PAGE: SEOPageConfig = {
         {
             heading: 'Frequently Asked Questions',
             paragraphs: [
-                `What mail server does ${d} use?, ${d}'s MX records reveal exactly which mail servers handle its email. The server with the lowest priority number is the primary mail handler.`,
-                `How many MX records does ${d} have?. The number of MX records indicates how many mail servers are configured for ${d}. Multiple records provide redundancy and load balancing for incoming email.`,
+                `Which mail server is preferred? Senders try the lowest priority number first.`,
+                `Does a published MX prove delivery works? This tool only reads DNS. It does not connect to the mail servers.`,
                 `Does ${d} use Google Workspace or Microsoft 365?, Check ${d}'s MX record hostnames. Google Workspace domains point to servers ending in google.com or googlemail.com, while Microsoft 365 domains point to *.mail.protection.outlook.com.`,
-                `Why is email to ${d} bouncing?. If email delivery to ${d} is failing, start by verifying that valid MX records exist. Missing or misconfigured MX records are a common cause of email delivery failures.`,
+                `Why is email to ${d} bouncing? Check for a null MX, incorrect targets or a server that declines the recipient.`,
             ],
         },
     ],
@@ -98,21 +98,21 @@ export const MX_PAGE: SEOPageConfig = {
         {
             heading: 'How MX Priority Works',
             paragraphs: [
-                'MX priority values determine the order in which mail servers are contacted. A domain with records at priority 10 and 20 will receive mail at the priority-10 server first, with the priority-20 server acting as a backup.',
-                'Multiple MX records with the same priority enable round-robin load balancing. This is common with large providers like Google Workspace and Microsoft 365, which distribute email across several servers at the same priority level.',
+                'For priorities 10 and 20, senders try the target with priority 10 first.',
+                'Senders may choose among equal-priority targets. Traffic distribution can vary.',
             ],
         },
         {
             heading: 'Identifying Email Providers from MX Records',
             paragraphs: [
-                'You can determine which email service a domain uses by examining its MX record hostnames. Google Workspace uses aspmx.l.google.com, Microsoft 365 uses *.mail.protection.outlook.com, Amazon SES uses inbound-smtp.*.amazonaws.com, and Zoho Mail uses mx.zoho.com.',
+                'MX hostnames suggest which email service a domain uses. Google Workspace uses aspmx.l.google.com, Microsoft 365 uses *.mail.protection.outlook.com, Amazon SES uses inbound-smtp.*.amazonaws.com, and Zoho Mail uses mx.zoho.com.',
                 'This information is useful for IT administrators, security researchers, and anyone who needs to understand a domain\'s email infrastructure.',
             ],
         },
         {
             heading: 'Run a Free MX Lookup',
             paragraphs: [
-                'Enter any domain above to instantly retrieve its MX records, priority values, and detected email provider. Results include TTL values and server reachability status: no command-line tools or software installation needed.',
+                'Enter a domain to see MX records with their priority and TTL. The lookup does not test server reachability.',
                 'Need more than MX? After running your lookup, explore related tools like the SPF Record Checker to verify email sender authorization, the DMARC Checker for authentication policy analysis, or the full Email Security Checker for a comprehensive audit.',
             ],
         },
@@ -120,7 +120,7 @@ export const MX_PAGE: SEOPageConfig = {
     genericFaqs: [
         {
             question: 'What is an MX record and why do I need it?',
-            answer: 'An MX (Mail Exchange) record is a DNS record that directs email to the correct mail server for your domain. Without MX records, email sent to your domain cannot be delivered. Every domain that needs to receive email must have at least one MX record pointing to a valid mail server.',
+            answer: 'An MX record directs incoming mail to a hostname. The special value "0 ." declares that a domain accepts no mail.',
         },
         {
             question: 'How many MX records can a domain have?',
@@ -128,15 +128,15 @@ export const MX_PAGE: SEOPageConfig = {
         },
         {
             question: 'How do I know if my MX records are set up correctly?',
-            answer: 'Correctly configured MX records should point to valid, reachable mail server hostnames (not IP addresses). Each record needs a priority value, and the target servers must accept email connections on port 25. Use this MX lookup tool to check your MX records and verify they resolve to working mail servers.',
+            answer: 'Check that the published targets match your provider’s hostnames and priorities. DNS alone cannot confirm that a server accepts mail.',
         },
         {
             question: 'What happens if I don\'t have MX records?',
-            answer: 'Without MX records, sending mail servers have no way to determine where to deliver email for your domain. Most email will bounce back to the sender with a "no MX record" or "host not found" error. Some older servers may fall back to the domain\'s A record, but this behavior is unreliable and not recommended.',
+            answer: 'If the name exists without MX records, senders may try its A or AAAA addresses directly. A null MX explicitly declines mail.',
         },
         {
             question: 'How long does it take for MX record changes to take effect?',
-            answer: 'MX record changes propagate based on the TTL (Time To Live) value set on the record. Most DNS providers set TTLs between 300 seconds (5 minutes) and 86400 seconds (24 hours). After updating MX records, full propagation across all DNS resolvers worldwide typically completes within 24: 48 hours, though most resolvers see the change much sooner.',
+            answer: 'MX record changes propagate based on the TTL (Time To Live) value set on the record. Most DNS providers set TTLs between 300 seconds (5 minutes) and 86400 seconds (24 hours). Resolvers can keep their old answers until the previous TTL expires.',
         },
     ],
     relatedPages: ['ns', 'txt', 'spf', 'dmarc', 'a'],
@@ -147,47 +147,28 @@ export const NS_PAGE: SEOPageConfig = {
     slug: 'ns',
     recordType: 'NS',
     title: (d) => `${d} NS Lookup: Nameserver Records`,
-    description: (d) => `NS lookup for ${d}. Find the authoritative nameservers for ${d} and which DNS hosting provider manages DNS resolution and delegation.`,
+    description: (d) => `Look up nameserver records and remaining TTLs for ${d}. Check a change to your DNS delegation.`,
     h1: (d) => `${d} NS Lookup`,
-    intro: (d) => `Use this NS lookup tool to find the authoritative nameservers for ${d}. NS records indicate which DNS servers respond to all queries for ${d}, including A records, MX records, TXT records, and every other record type.`,
-    landingDescription: 'Free NS lookup tool: find authoritative nameservers, identify DNS hosting providers, and check domain delegation for any domain.',
+    intro: (d) => `Look up nameserver records at ${d}. A host inside a zone can use the parent zone’s nameservers without having its own NS records.`,
+    landingDescription: 'Find nameserver records for a domain and learn how DNS delegation works.',
     sections: (d) => [
         {
-            heading: `What Are ${d}'s Nameservers?`,
+            heading: `Where to look for NS records`,
             paragraphs: [
-                `NS (Name Server) records for ${d} identify the DNS servers that hold the authoritative DNS zone for this domain. When a recursive resolver needs to look up any record for ${d}: whether an IP address, mail server, or TXT record. It contacts these nameservers to get the definitive answer.`,
-                `Every domain must have at least two nameservers for redundancy. If one nameserver for ${d} goes offline, the remaining nameservers continue answering queries so the domain stays reachable. Most DNS providers assign multiple nameservers spread across different networks and geographic locations.`,
-                `The nameservers for ${d} are set at the domain registrar and are part of the delegation chain that makes DNS work. Changing these nameservers is how you switch ${d}'s DNS hosting from one provider to another.`,
+                `An NS record names a server responsible for a DNS zone. If ${d} is a host inside a larger zone, try an NS lookup for its parent name as well.`,
             ],
         },
         {
-            heading: 'How DNS Delegation Works',
+            heading: 'How DNS delegation works',
             paragraphs: [
-                `NS records create the hierarchical delegation chain that makes DNS work. The root DNS servers delegate to TLD servers (e.g., .com servers), which delegate to ${d}'s authoritative nameservers via NS records. Each level points to the next, allowing any device on the internet to resolve ${d} to its IP address.`,
-                `When you update nameservers at your registrar for ${d}, you're changing the delegation at the TLD level. This tells the .com (or other TLD) servers to direct queries for ${d} to a new set of nameservers. This change can take up to 48 hours to fully propagate due to DNS caching.`,
+                `A parent zone delegates responsibility for a child zone by publishing NS records. The child zone publishes its own NS records. A recursive lookup for ${d} alone cannot establish whether both sets agree.`,
+                `To check a recent change, compare the answer with the delegation configured at the registrar or parent DNS provider. A resolver can keep its previous answer until the cached TTL expires.`,
             ],
         },
         {
-            heading: `Who Hosts DNS for ${d}?`,
+            heading: `Who hosts DNS for ${d}?`,
             paragraphs: [
-                `An NS lookup reveals ${d}'s DNS provider from its nameserver hostnames. Cloudflare uses *.ns.cloudflare.com, AWS Route 53 uses *.awsdns-*.com, Google Cloud DNS uses ns-cloud-*.googledomains.com, DigitalOcean uses ns*.digitalocean.com, and many registrars like GoDaddy, Namecheap, and Google Domains provide their own nameservers.`,
-                `Knowing the DNS provider for ${d} is useful for troubleshooting resolution issues, understanding the domain's infrastructure, or evaluating the reliability of its DNS hosting. Enterprise-grade DNS providers like Cloudflare and Route 53 offer features like DDoS protection, anycast routing, and sub-second propagation.`,
-            ],
-        },
-        {
-            heading: 'Why Nameserver Redundancy Matters',
-            paragraphs: [
-                `If all nameservers for ${d} become unreachable, the domain effectively disappears from the internet: websites won't load, email won't deliver, and all services depending on DNS will fail. This is why every domain should have nameservers on at least two separate networks.`,
-                `Major DNS outages like the 2016 Dyn attack demonstrated what happens when nameserver infrastructure fails. Modern DNS providers mitigate this with anycast routing, where the same nameserver addresses are served from dozens of data centers worldwide. ${d}'s nameservers indicate how many are configured.`,
-            ],
-        },
-        {
-            heading: 'Frequently Asked Questions',
-            paragraphs: [
-                `Who hosts DNS for ${d}?, ${d}'s nameservers reveal its DNS hosting provider. Look at the nameserver hostnames to identify the provider (e.g., cloudflare.com, awsdns, etc.).`,
-                `How many nameservers does ${d} have?, The number of NS records indicates how many nameservers serve ${d}. Most domains have 2: 4 nameservers for redundancy and performance.`,
-                `What DNS provider does ${d} use?, The nameserver hostnames identify the provider. Compare them against known DNS provider naming patterns to determine who manages DNS for ${d}.`,
-                `How do I change nameservers for a domain?, Nameserver changes are made at the domain registrar (not the DNS provider). Log into your registrar account, find the nameserver settings, and update them to the new provider's nameservers. Propagation takes up to 48 hours.`,
+                `Nameserver hostnames can suggest the DNS provider. Some providers allow custom nameservers. The number of names alone cannot tell you how many networks or machines serve ${d}.`,
             ],
         },
     ],
@@ -216,7 +197,7 @@ export const NS_PAGE: SEOPageConfig = {
         {
             heading: 'Run a Free NS Lookup',
             paragraphs: [
-                'Enter any domain above to instantly find its authoritative nameservers and identify the DNS hosting provider. Results show nameserver hostnames, IP addresses, and provider detection: no command-line tools required.',
+                'Enter a domain to see the nameservers and TTL values returned by a public resolver.',
                 'Want to dig deeper? Use the A Record Lookup to see where the domain\'s website is hosted, or try the WHOIS Lookup to view full registration details including registrar and expiration date.',
             ],
         },
@@ -224,7 +205,7 @@ export const NS_PAGE: SEOPageConfig = {
     genericFaqs: [
         {
             question: 'What are nameserver (NS) records and what do they do?',
-            answer: 'NS records identify the authoritative DNS servers for a domain. These servers hold the master copy of all DNS records for the domain and respond to queries from recursive resolvers. An NS lookup lets you find these nameservers for any domain. Without NS records, no DNS records for the domain can be found, making it entirely unreachable on the internet.',
+            answer: 'NS records identify the authoritative DNS servers for a domain. These servers hold the master copy of all DNS records for the domain and respond to queries from recursive resolvers. Hosts inside a zone often share the nameservers of the parent zone.',
         },
         {
             question: 'How many nameservers should my domain have?',
@@ -253,21 +234,21 @@ export const A_PAGE: SEOPageConfig = {
     title: (d) => `${d} A Record Lookup: IPv4 Addresses`,
     description: (d) => `A record lookup for ${d}. Find the IPv4 addresses that ${d} resolves to and understand its hosting configuration.`,
     h1: (d) => `${d} A Record Lookup`,
-    intro: (d) => `Use this A record lookup tool to find the IPv4 addresses for ${d}. A records map a domain name to its IP addresses: when your browser connects to ${d}, it retrieves these A records first.`,
-    landingDescription: 'Free A record lookup tool: find IPv4 addresses, check hosting configuration, and identify CDN or load balancer usage for any domain.',
+    intro: (d) => `Check which IPv4 addresses a public resolver returns for ${d}. A CNAME record shows when the lookup follows an alias.`,
+    landingDescription: 'Look up IPv4 addresses and time to live (TTL) values for a domain.',
     sections: (d) => [
         {
             heading: `What Is ${d}'s IP Address?`,
             paragraphs: [
-                `An A (Address) record maps ${d} to a 32-bit IPv4 address. When you type ${d} into your browser, the first step is a DNS lookup that returns these A records. The IP addresses your browser connects to in order to load the website.`,
-                `${d} may have one or multiple A records. A single A record means all traffic goes to one server, while multiple A records typically indicate load balancing or CDN usage, distributing visitors across several servers for better performance and reliability.`,
+                `An A record maps a name to a 32-bit IPv4 address. If ${d} is an alias, the address can belong to the target name.`,
+                `A single address can serve many machines behind a load balancer. Multiple addresses can belong to one machine. The record count alone cannot tell you how many servers handle requests for ${d}.`,
                 `${d}'s A records are the current IPv4 addresses that the domain resolves to. These can change if ${d} switches hosting providers, adds a CDN, or updates its server infrastructure.`,
             ],
         },
         {
             heading: 'What Are A Records?',
             paragraphs: [
-                `A records are the most fundamental DNS record type. They provide the direct mapping between a human-readable domain name like ${d} and the machine-readable IPv4 address that computers use to route network traffic. Without A records, browsers would have no way to find the server hosting ${d}'s website.`,
+                `A records are the most fundamental DNS record type. They provide the direct mapping between a human-readable domain name like ${d} and the machine-readable IPv4 address that computers use to route network traffic. A browser can also reach ${d} over IPv6 if it has an AAAA record and an IPv6 connection.`,
                 `Each A record has a TTL (Time To Live) value that tells DNS resolvers how long to cache the result. A short TTL means changes propagate quickly but generate more DNS queries. A long TTL reduces DNS traffic but means changes take longer to take effect. ${d}'s A records each carry their own TTL value.`,
             ],
         },
@@ -279,19 +260,10 @@ export const A_PAGE: SEOPageConfig = {
             ],
         },
         {
-            heading: 'Multiple A Records and Load Balancing',
+            heading: 'Why answers can differ',
             paragraphs: [
-                `When an A record lookup for ${d} returns multiple addresses, DNS resolvers typically rotate them in round-robin fashion. This distributes traffic across several servers without requiring a dedicated load balancer. CDN providers like Cloudflare, Fastly, and AWS CloudFront use this technique extensively.`,
-                `If ${d} uses a CDN or cloud hosting, its A records may point to different IP addresses depending on the geographic location of the DNS resolver. This is called GeoDNS or anycast routing, and it ensures visitors connect to the nearest server for optimal performance.`,
-            ],
-        },
-        {
-            heading: 'Frequently Asked Questions',
-            paragraphs: [
-                `What IP address does ${d} resolve to?, ${d}'s A records list all IPv4 addresses that the domain currently resolves to. Each address represents a server that can handle requests for ${d}.`,
-                `Does ${d} use multiple IP addresses?. If more than one A record exists for ${d}, then yes. The domain uses multiple IP addresses, likely for load balancing, redundancy, or CDN distribution.`,
-                `What is a DNS A record?. An A record is a DNS entry that maps a domain name to an IPv4 address. It's the most basic DNS record type and is essential for any domain to be reachable on the web.`,
-                `How do I find who hosts ${d}?. You can perform a reverse IP lookup on ${d}'s IP addresses, or check the WHOIS page for ${d} to find registration and hosting information.`,
+                `A content delivery network can return different addresses for ${d} based on the resolver’s location. Clients can also choose different addresses from the same answer.`,
+                `To check a recent change, compare the addresses with your DNS configuration. A resolver can show a cached address until its TTL expires.`,
             ],
         },
     ],
@@ -320,7 +292,7 @@ export const A_PAGE: SEOPageConfig = {
         {
             heading: 'Run a Free A Record Lookup',
             paragraphs: [
-                'Enter any domain above to instantly retrieve its IPv4 addresses, TTL values, and hosting details. This A record lookup tool queries live DNS data. No software installation or command-line knowledge needed.',
+                'Enter a domain to see IPv4 addresses and TTL values from a public resolver.',
                 'For a complete picture, use the IP Lookup tool to see both IPv4 and IPv6 addresses, or try the NS Lookup to find the domain\'s authoritative nameservers and DNS hosting provider.',
             ],
         },
@@ -332,7 +304,7 @@ export const A_PAGE: SEOPageConfig = {
         },
         {
             question: 'Why would I have multiple A records for one domain?',
-            answer: 'Multiple A records enable DNS-based load balancing, where traffic is distributed across several servers using round-robin rotation. CDN providers like Cloudflare and AWS CloudFront commonly use this technique. Multiple A records also provide redundancy. If one server goes down, traffic is routed to the remaining servers.',
+            answer: 'Multiple A records give clients a choice of IPv4 addresses. They may help with traffic distribution. DNS alone cannot confirm that the addresses are reachable or guarantee failover.',
         },
         {
             question: 'What\'s the difference between A records and AAAA records?',
@@ -355,10 +327,10 @@ export const TXT_PAGE: SEOPageConfig = {
     slug: 'txt',
     recordType: 'TXT',
     title: (d) => `${d} TXT Record Lookup: DNS Text Records`,
-    description: (d) => `TXT record lookup for ${d}. View SPF, DKIM, DMARC, domain verification, and other text-based DNS records for ${d}.`,
+    description: (d) => `Inspect TXT records at ${d}, including SPF policies and verification tokens.`,
     h1: (d) => `${d} TXT Record Lookup`,
-    intro: (d) => `Use this TXT record lookup tool to view all text-based DNS records for ${d}. TXT records are commonly used for email authentication (SPF, DKIM, DMARC), domain ownership verification, and other purposes.`,
-    landingDescription: 'Free TXT record lookup tool: view SPF, DKIM, DMARC, domain verification tokens, and all text-based DNS records for any domain.',
+    intro: (d) => `This lookup checks TXT records at ${d} only. Use the DMARC and DKIM tools to check the separate names used by those policies.`,
+    landingDescription: 'Look up TXT records at a specific name, including SPF policies and domain verification tokens.',
     sections: (d) => [
         {
             heading: `What Are ${d}'s TXT Records?`,
@@ -445,7 +417,7 @@ export const TXT_PAGE: SEOPageConfig = {
         },
         {
             question: 'What are SPF, DKIM, and DMARC TXT records?',
-            answer: 'SPF (Sender Policy Framework) specifies which servers may send email for your domain. DKIM (DomainKeys Identified Mail) publishes a public key used to verify email signatures. DMARC (Domain-based Message Authentication, Reporting & Conformance) tells receivers how to handle email that fails SPF or DKIM checks. Together, these three TXT-based records form the foundation of email authentication.',
+            answer: 'SPF checks the sending server against the envelope sender domain. DKIM uses public keys to verify message signatures. DMARC passes when at least one of these checks passes with a domain aligned to the visible From address.',
         },
         {
             question: 'How do I add or modify a TXT record?',
@@ -467,8 +439,8 @@ export const SPF_PAGE: SEOPageConfig = {
         {
             heading: `SPF Record Check for ${d}`,
             paragraphs: [
-                `The SPF record for ${d} defines exactly which IP addresses and mail services are permitted to send email using @${d} addresses. When a receiving mail server gets an email claiming to be from ${d}, it checks this SPF record to verify that the sending server is authorized.`,
-                `If ${d}'s SPF record is configured correctly, it protects against email spoofing, preventing unauthorized parties from sending emails that appear to come from ${d}. A missing or misconfigured SPF record can lead to delivery problems and makes the domain vulnerable to phishing attacks.`,
+                `SPF identifies hosts authorized to use ${d} as the envelope sender domain.`,
+                `An SPF record cannot prove who sent a message. DMARC checks alignment with the visible From address.`,
                 `This SPF record checker breaks down each component of ${d}'s SPF record, showing which IP ranges and services are included and whether the policy ends with a hard fail (-all), soft fail (~all), or neutral (?all) for unauthorized senders.`,
             ],
         },
@@ -476,21 +448,21 @@ export const SPF_PAGE: SEOPageConfig = {
             heading: 'What Is SPF?',
             paragraphs: [
                 `SPF (Sender Policy Framework), defined in RFC 7208, works by publishing a DNS TXT record that lists the IP addresses and domains allowed to send email for ${d}. Receiving mail servers check this record to verify that incoming email actually comes from an authorized source.`,
-                `Without SPF, anyone on the internet can forge the "From" address in an email to impersonate ${d}. SPF helps prevent this by giving receiving servers a way to verify that the sending server's IP address is authorized by ${d}'s domain administrators.`,
+                `SPF checks the envelope sender or HELO identity. DKIM and DMARC help receivers evaluate the visible From address.`,
             ],
         },
         {
             heading: 'SPF Syntax Explained',
             paragraphs: [
                 `An SPF record starts with "v=spf1" and contains one or more mechanisms: "ip4:" and "ip6:" specify allowed IP ranges, "include:" references another domain's SPF record, "a" allows the domain's own A record IPs, "mx" allows IPs from MX records, and "all" is the catch-all at the end.`,
-                `Qualifiers modify how each mechanism is evaluated: "+" means pass (default if omitted), "-" means hard fail, "~" means soft fail, and "?" means neutral. A record ending in "-all" strictly rejects unauthorized senders, while "~all" marks them as suspicious but doesn't outright reject them. Best practice for ${d} is to use "-all" once all legitimate sending sources are accounted for.`,
+                `A matching mechanism gives pass (+), fail (-), soft fail (~) or neutral (?). The default is pass. Each receiver decides how to handle the result.`,
             ],
         },
         {
             heading: 'SPF Best Practices',
             paragraphs: [
-                `Keep the SPF record under the 10 DNS lookup limit. Each "include:", "a", "mx", and "redirect" mechanism counts toward this limit. Exceeding it causes a "permerror" that can result in all email from ${d} failing SPF checks.`,
-                `Use "-all" instead of "~all" once you're confident all legitimate senders for ${d} are included. Regularly audit the "include:" entries to remove services ${d} no longer uses. If the record is approaching the 10-lookup limit, consider "flattening" includes into explicit IP ranges.`,
+                `At most ten DNS-querying terms may be evaluated, including nested ones. A path reaching an eleventh returns permerror. An earlier match can end the check sooner.`,
+                `Use "-all" instead of "~all" once you're confident all legitimate senders for ${d} are included. Regularly audit the "include:" entries to remove services ${d} no longer uses.`,
                 `Monitor SPF alignment with DMARC reports. DMARC aggregate reports will show you if legitimate email from ${d} is failing SPF checks, which helps identify missing authorized senders.`,
             ],
         },
@@ -498,8 +470,8 @@ export const SPF_PAGE: SEOPageConfig = {
             heading: 'Frequently Asked Questions',
             paragraphs: [
                 `Does ${d} have SPF?. The SPF analysis for ${d} shows whether the domain has a published SPF record and details its contents. If no SPF record is found, ${d} has not configured email sender authorization.`,
-                `What is ${d}'s SPF policy?. The SPF policy is determined by the final mechanism in the record. "-all" means hard fail (reject unauthorized senders), "~all" means soft fail (flag but don't reject), and "?all" means neutral (no policy).`,
-                `Is ${d} protected from email spoofing?, SPF alone provides partial protection. Full email spoofing protection for ${d} requires SPF combined with DKIM and a DMARC policy set to "quarantine" or "reject". Check ${d}'s DMARC page for the full picture.`,
+                `Which SPF policy applies? The first matching mechanism determines the result. An all mechanism always matches and disables redirect.`,
+                `Does SPF prevent impersonation? SPF alone does not verify the visible From address. Check DKIM and DMARC as well.`,
                 `Why is email from ${d} going to spam?. If SPF checks are failing, email from ${d} may be flagged as suspicious. Verify that all sending servers and services are included in the SPF record.`,
             ],
         },
@@ -509,7 +481,7 @@ export const SPF_PAGE: SEOPageConfig = {
             heading: 'What Is SPF?',
             paragraphs: [
                 'SPF (Sender Policy Framework), defined in RFC 7208, is an email authentication protocol that specifies which mail servers are authorized to send email for a domain. It works by publishing a DNS TXT record listing allowed IP addresses and domains.',
-                'Without SPF, anyone on the internet can forge the "From" address in an email to impersonate a domain. SPF gives receiving servers a way to verify that the sending server\'s IP address is actually authorized by the domain\'s administrators.',
+                'SPF checks the envelope sender or HELO identity. DKIM and DMARC help receivers evaluate the visible From address.',
             ],
         },
         {
@@ -522,14 +494,14 @@ export const SPF_PAGE: SEOPageConfig = {
         {
             heading: 'SPF Best Practices',
             paragraphs: [
-                'Keep the SPF record under the 10 DNS lookup limit. Each "include:", "a", "mx", and "redirect" mechanism counts. Exceeding it causes a "permerror" that can result in all email failing SPF checks.',
-                'Use "-all" instead of "~all" once you\'re confident all legitimate senders are included. Regularly audit "include:" entries to remove unused services. If approaching the 10-lookup limit, consider flattening includes into explicit IP ranges.',
+                'At most ten DNS-querying terms may be evaluated, including nested ones. A path reaching an eleventh returns permerror. An earlier match can end the check sooner.',
+                'Regularly audit "include:" entries to remove unused services.',
             ],
         },
         {
             heading: 'Check Your SPF Record Now',
             paragraphs: [
-                'Enter any domain above to parse its SPF record and see every authorized sender, IP range, and include directive. This SPF record checker validates syntax, counts DNS lookups against the 10-lookup limit, and flags common misconfigurations.',
+                'Check SPF mechanisms, review common syntax problems and estimate the maximum number of DNS-querying terms.',
                 'SPF works best alongside DMARC. After checking your SPF record, use the DMARC Checker to verify your authentication policy, or run a full Email Security Checker audit to assess SPF, DMARC, MTA-STS, and BIMI together.',
             ],
         },
@@ -537,11 +509,11 @@ export const SPF_PAGE: SEOPageConfig = {
     genericFaqs: [
         {
             question: 'What is SPF and why is it important?',
-            answer: 'SPF (Sender Policy Framework) is an email authentication protocol that prevents email spoofing by specifying which mail servers are authorized to send email for your domain. It works by publishing a TXT record in DNS that receiving servers check during email delivery. An SPF record checker verifies this configuration is correct. Without SPF, anyone can forge emails appearing to come from your domain.',
+            answer: 'SPF lets receivers check if a sending server is authorized for the envelope sender domain. The result is one input to a delivery decision.',
         },
         {
             question: 'What should my SPF record look like?',
-            answer: 'An SPF record starts with "v=spf1" followed by mechanisms that authorize senders. A typical record looks like: "v=spf1 include:_spf.google.com include:sendgrid.net -all". The "include:" directives authorize third-party services, and "-all" means reject all other senders. Replace the includes with your actual email providers.',
+            answer: 'An SPF record starts with "v=spf1". For example, "v=spf1 include:_spf.google.com -all" allows senders that pass the included Google policy. Other senders fail SPF.',
         },
         {
             question: 'Can a domain have multiple SPF records?',
@@ -549,11 +521,11 @@ export const SPF_PAGE: SEOPageConfig = {
         },
         {
             question: 'What does the DNS lookup limit in SPF mean?',
-            answer: 'SPF allows a maximum of 10 DNS lookups when evaluating a record. Each "include:", "a", "mx", and "redirect" mechanism triggers a DNS lookup, and nested includes count toward the total. Exceeding 10 lookups causes a "permerror" that can result in all email failing SPF. To stay under the limit, consolidate includes or flatten them into explicit IP ranges.',
+            answer: 'The SPF limit covers ten evaluated DNS terms. It includes a, mx, ptr, exists, include and redirect, including nested terms. The actual count depends on matches along the path.',
         },
         {
             question: 'What\'s the difference between "~all" and "-all" in SPF records?',
-            answer: '"~all" (tilde) is a soft fail. It tells receiving servers that unauthorized senders should be treated with suspicion but not necessarily rejected. "-all" (hyphen) is a hard fail, it instructs receivers to reject email from unauthorized sources. Best practice is to start with "~all" during setup, then switch to "-all" once you\'ve confirmed all legitimate senders are included.',
+            answer: 'A remaining sender gets a soft fail with "~all" or a fail with "-all". Neither result guarantees rejection.',
         },
     ],
     relatedPages: ['dmarc', 'mx', 'txt', 'a', 'ns'],
@@ -563,7 +535,7 @@ export const SPF_PAGE: SEOPageConfig = {
 export const DMARC_PAGE: SEOPageConfig = {
     slug: 'dmarc',
     title: (d) => `${d} DMARC Checker: Email Policy Analysis`,
-    description: (d) => `DMARC checker for ${d}. Check enforcement level, reporting configuration, SPF/DKIM alignment, and email authentication status for ${d}.`,
+    description: (d) => `Check the published or inherited DMARC policy, testing flag, alignment settings and reporting addresses for ${d}.`,
     h1: (d) => `${d} DMARC Checker`,
     intro: (d) => `Use this DMARC checker to analyze the email authentication policy for ${d}. DMARC builds on SPF and DKIM to control how receiving servers handle unauthenticated email claiming to come from ${d}.`,
     landingDescription: 'Free DMARC checker: analyze DMARC policies, check enforcement levels, SPF/DKIM alignment, and reporting configuration for any domain.',
@@ -571,7 +543,7 @@ export const DMARC_PAGE: SEOPageConfig = {
         {
             heading: `DMARC Check for ${d}`,
             paragraphs: [
-                `The DMARC record for ${d} is published as a DNS TXT record at _dmarc.${d}. It tells receiving mail servers what to do when an email claiming to be from ${d} fails SPF and DKIM authentication checks: whether to deliver it normally, send it to spam, or reject it entirely.`,
+                `This checker starts at _dmarc.${d}. If no policy is found there, it checks parent domains using the bounded DNS tree walk in RFC 9989.`,
                 `DMARC also provides ${d}'s administrators with visibility into who is sending email using their domain. Through aggregate reports (rua) and forensic reports (ruf), domain owners can monitor authorized and unauthorized email activity.`,
                 `This DMARC checker shows ${d}'s current DMARC policy, alignment settings, and reporting configuration. A well-configured DMARC policy is essential for protecting ${d} from email spoofing and phishing attacks.`,
             ],
@@ -586,15 +558,15 @@ export const DMARC_PAGE: SEOPageConfig = {
         {
             heading: 'DMARC Policies Explained',
             paragraphs: [
-                `DMARC has three policy levels. "p=none" is monitor-only mode, authentication failures are reported but email is delivered normally. This is the recommended starting point for ${d} when first implementing DMARC. "p=quarantine" sends failing emails to the spam/junk folder. "p=reject" blocks them entirely, providing the strongest protection.`,
-                `The "pct" tag controls what percentage of failing messages the policy applies to, allowing a gradual rollout. For example, ${d} could start with "p=reject; pct=10" to reject only 10% of failing messages while monitoring the impact, then gradually increase to 100%.`,
+                `A monitoring policy (p=none) requests no action. The other policies request quarantine or rejection of messages that fail DMARC. Receivers decide how to handle each message.`,
+                `RFC 9989 retired the percentage tag (pct). In testing mode (t=y), a reject policy requests quarantine and a quarantine policy requests monitoring.`,
                 `Most organizations roll out DMARC in phases: start with "p=none" to gather data, analyze reports to identify all legitimate email sources, add them to SPF/DKIM, then move to "p=quarantine" and finally "p=reject". ${d}'s current policy level reveals where it sits in this rollout.`,
             ],
         },
         {
             heading: 'DMARC Alignment',
             paragraphs: [
-                `DMARC requires that either SPF or DKIM "aligns" with the From header domain. For ${d}, this means the SPF-authenticated domain or the DKIM signing domain must match ${d} (or a subdomain of ${d} in relaxed mode).`,
+                `DMARC passes if SPF or DKIM passes with an authenticated domain aligned to the From address.`,
                 `Alignment can be "strict" (exact domain match only) or "relaxed" (organizational domain match, allowing subdomains). The "aspf" tag controls SPF alignment and "adkim" controls DKIM alignment. Most domains use relaxed alignment (the default) because it's more flexible while still providing good protection.`,
             ],
         },
@@ -603,7 +575,7 @@ export const DMARC_PAGE: SEOPageConfig = {
             paragraphs: [
                 `Does ${d} have DMARC?. The DMARC analysis for ${d} shows whether the domain has a published DMARC record at _dmarc.${d}. If no record is found, ${d} has not configured a DMARC policy.`,
                 `What is ${d}'s DMARC policy?. The policy level (none, quarantine, or reject) is reported in the DMARC analysis. "reject" provides the strongest protection, while "none" is monitoring-only.`,
-                `Does ${d} enforce email authentication?, A DMARC policy of "quarantine" or "reject" indicates that ${d} actively enforces email authentication. A policy of "none" means ${d} monitors but doesn't enforce.`,
+                `Does ${d} request enforcement? Check the policy, subdomain overrides and testing flag. DNS does not show actual delivery decisions.`,
                 `How do I set up DMARC for my domain?, Start by creating a TXT record at _dmarc.yourdomain.com with the value "v=DMARC1; p=none; rua=mailto:dmarc-reports@yourdomain.com". Monitor the reports, then gradually increase enforcement to quarantine and reject.`,
             ],
         },
@@ -619,7 +591,7 @@ export const DMARC_PAGE: SEOPageConfig = {
         {
             heading: 'DMARC Policies Explained',
             paragraphs: [
-                'DMARC has three policy levels. "p=none" is monitor-only, failures are reported but email is delivered normally. "p=quarantine" sends failing emails to spam. "p=reject" blocks them entirely, providing the strongest protection against spoofing.',
+                'A monitoring policy (p=none) requests no action. The other policies request quarantine or rejection of messages that fail DMARC. Receivers decide how to handle each message.',
                 'Most organizations roll out DMARC in phases: start with "p=none" to gather data, analyze reports to identify all legitimate email sources, configure SPF/DKIM, then move to "p=quarantine" and finally "p=reject".',
             ],
         },
@@ -633,7 +605,7 @@ export const DMARC_PAGE: SEOPageConfig = {
         {
             heading: 'Check Your DMARC Policy Now',
             paragraphs: [
-                'Enter any domain above to instantly analyze its DMARC record. This DMARC checker parses the policy level, alignment mode, percentage enforcement, and reporting addresses: giving you a clear picture of a domain\'s email authentication posture.',
+                'Check policy discovery, the testing flag, alignment settings and reporting addresses. A legacy pct tag is shown only when published.',
                 'DMARC depends on SPF and DKIM. After reviewing your DMARC policy, use the SPF Record Checker to verify sender authorization, or run the Email Security Checker for a complete audit of MX, SPF, DMARC, MTA-STS, and BIMI records.',
             ],
         },
@@ -641,7 +613,7 @@ export const DMARC_PAGE: SEOPageConfig = {
     genericFaqs: [
         {
             question: 'What is DMARC and what does it protect?',
-            answer: 'DMARC (Domain-based Message Authentication, Reporting & Conformance) is an email authentication protocol that protects your domain from being used in phishing and spoofing attacks. It builds on SPF and DKIM by adding a policy layer that tells receiving servers what to do when authentication fails. A DMARC checker verifies your policy is correctly configured and provides reporting so domain owners can monitor unauthorized use.',
+            answer: 'DMARC links SPF and DKIM results to the visible From address and lets a domain publish preferences for handling and reporting failures.',
         },
         {
             question: 'What should my DMARC record contain?',
@@ -653,7 +625,7 @@ export const DMARC_PAGE: SEOPageConfig = {
         },
         {
             question: 'What does a DMARC policy of "none" mean?',
-            answer: 'A DMARC policy of "p=none" is monitoring-only mode. Receiving servers will check SPF and DKIM alignment but will deliver email normally regardless of the result. Authentication results are sent to the reporting address (rua) so domain owners can analyze who is sending email on their behalf before enabling enforcement. This is the recommended starting point for DMARC deployment.',
+            answer: 'A policy of "p=none" requests monitoring. Receivers may still filter messages using their own rules. A rua address lets participating receivers send aggregate reports.',
         },
         {
             question: 'Why am I getting DMARC failures?',
@@ -667,17 +639,17 @@ export const DMARC_PAGE: SEOPageConfig = {
 export const WHOIS_PAGE: SEOPageConfig = {
     slug: 'whois',
     title: (d) => `${d} WHOIS Lookup: Domain Registration Info`,
-    description: (d) => `WHOIS information for ${d}. View registration dates, registrar, expiration, nameservers, domain status, and DNSSEC status for ${d}.`,
+    description: (d) => `WHOIS information for ${d}. View registration dates, registrar, expiration, nameservers, domain status, and DNSSEC delegation reports for ${d}.`,
     h1: (d) => `${d} WHOIS Lookup`,
     intro: (d) => `Use this WHOIS lookup tool to view public registration information for ${d}, including when the domain was registered, when it expires, which registrar manages it, and the current nameservers.`,
-    landingDescription: 'Free WHOIS lookup tool: check domain registration dates, registrar info, expiration, nameservers, and DNSSEC status for any domain.',
+    landingDescription: 'Free WHOIS lookup tool: check domain registration dates, registrar info, expiration, nameservers, and DNSSEC delegation information where available.',
     sections: (d) => [
         {
             heading: `WHOIS Lookup Results for ${d}`,
             paragraphs: [
                 `This WHOIS lookup shows key registration details for ${d}: the date it was first registered, when it was last updated, and when it's set to expire. This information is maintained by ${d}'s registrar and published through the WHOIS/RDAP protocol.`,
                 `Registration dates for ${d} can indicate the domain's maturity and trustworthiness. Older domains that have been continuously registered tend to have more established reputations. The expiration date tells you when ${d}'s registration needs to be renewed to remain active.`,
-                `LDNS retrieves this data using RDAP (Registration Data Access Protocol), the modern replacement for the legacy WHOIS protocol. RDAP provides structured JSON responses with better reliability and standardized access controls.`,
+                `LDNS uses the registry’s RDAP service when listed by IANA over HTTPS. Otherwise the website queries a legacy WHOIS server if available. For hosted subdomains, check the registered name shown above.`,
             ],
         },
         {
@@ -714,7 +686,7 @@ export const WHOIS_PAGE: SEOPageConfig = {
                 `When was ${d} registered?, The registration date appears in ${d}'s WHOIS data. This indicates when ${d} was first registered with a domain registrar.`,
                 `When does ${d} expire?. The expiration date in ${d}'s WHOIS data shows when its current registration period ends. The domain must be renewed before this date to remain active.`,
                 `Who is the registrar for ${d}?. The registrar name is listed in the WHOIS data. The registrar is the company through which ${d}'s registration is managed (e.g., GoDaddy, Namecheap, Cloudflare, Google Domains).`,
-                `Is ${d} available to register?. If this page shows WHOIS data, ${d} is already registered. If no registration data is found, the domain may be available for registration.`,
+                `Is ${d} available to register? Check availability with a registrar. A missing response is inconclusive.`,
             ],
         },
     ],
@@ -744,14 +716,14 @@ export const WHOIS_PAGE: SEOPageConfig = {
             heading: 'Run a Free WHOIS Lookup',
             paragraphs: [
                 'Enter any domain above to view its registration data via RDAP, the modern successor to legacy WHOIS. Results include registrar, registration and expiration dates, nameservers, domain status codes, and DNSSEC information.',
-                'Want to investigate further? Use the NS Lookup to verify the domain\'s nameservers match its WHOIS data, or try the RDAP Lookup for the complete raw registration record with all available contact and event details.',
+                'Want to investigate further? Use the NS Lookup to verify the domain\'s nameservers match its WHOIS data, or try the RDAP Lookup for additional registration details and reported events.',
             ],
         },
     ],
     genericFaqs: [
         {
             question: 'What is WHOIS and how is it different from RDAP?',
-            answer: 'WHOIS is a legacy protocol (port 43) for querying domain registration data. RDAP (Registration Data Access Protocol) is its modern replacement, providing structured JSON responses, standardized access controls, and better internationalization support. RDAP is now the preferred method used by registries and registrars. This tool uses RDAP to retrieve registration data.',
+            answer: 'WHOIS is a legacy protocol (port 43) for querying domain registration data. RDAP (Registration Data Access Protocol) is its modern replacement, providing structured JSON responses, standardized access controls, and better internationalization support. RDAP is now the preferred method used by registries and registrars. This tool uses RDAP first, with a WHOIS fallback for registries without an HTTPS RDAP listing.',
         },
         {
             question: 'What information can I find with a WHOIS lookup?',
@@ -778,17 +750,17 @@ export const IP_PAGE: SEOPageConfig = {
     slug: 'ip',
     recordType: 'A',
     title: (d) => `${d} IP Lookup: IPv4 & IPv6 Addresses`,
-    description: (d) => `IP lookup for ${d}. View both IPv4 (A record) and IPv6 (AAAA record) addresses, and check whether ${d} supports IPv6.`,
+    description: (d) => `IP lookup for ${d}. See which IPv4 and IPv6 addresses the selected resolver returns.`,
     h1: (d) => `${d} IP Lookup`,
-    intro: (d) => `Use this IP lookup tool to find the IPv4 and IPv6 addresses for ${d}. Every website on the internet is reachable via IP addresses, retrieved from DNS A and AAAA records.`,
-    landingDescription: 'Free IP lookup tool: find IPv4 and IPv6 addresses, check dual-stack support, and identify hosting infrastructure for any domain.',
+    intro: (d) => `See the A and AAAA records returned for ${d}. Answers can vary by resolver, time and location.`,
+    landingDescription: 'Free IP lookup tool: find IPv4 and IPv6 addresses, and inspect DNS answers for a domain.',
     sections: (d) => [
         {
             heading: `${d}'s IP Address Information`,
             paragraphs: [
                 `${d}'s IP addresses identify the servers that the domain currently resolves to. IPv4 addresses come from A records and IPv6 addresses come from AAAA records. When your browser connects to ${d}, it uses one of these addresses to establish a connection.`,
-                `If ${d} has multiple IP addresses, it typically means the domain uses load balancing or a CDN (Content Delivery Network) to distribute traffic across multiple servers. This improves performance and provides redundancy. If one server goes down, others continue serving ${d}'s content.`,
-                `The presence of both IPv4 and IPv6 addresses indicates that ${d} supports dual-stack networking, making it accessible to users on both protocol versions. This is a best practice for modern internet services.`,
+                `Several addresses can reflect load balancing or a CDN. DNS cannot confirm whether failover works.`,
+                `A and AAAA records together show that ${d} publishes both address families. Reachability requires a connection test.`,
             ],
         },
         {
@@ -802,7 +774,7 @@ export const IP_PAGE: SEOPageConfig = {
             heading: 'IPv4 vs IPv6',
             paragraphs: [
                 `IPv4 supports approximately 4.3 billion unique addresses, which have been fully allocated since 2011. IPv6 was created to solve this exhaustion problem, providing a vastly larger address space of 340 undecillion addresses (3.4 × 10^38).`,
-                `Check whether ${d} supports IPv6 by looking for AAAA records. If only A records exist, ${d} is IPv4-only and may be unreachable to users on IPv6-only networks. Modern websites should support both protocols for maximum accessibility.`,
+                `AAAA records identify IPv6 addresses returned for ${d}. An empty answer applies to this lookup.`,
                 `Many CDN and cloud providers automatically provide IPv6 support. If ${d} uses Cloudflare, AWS CloudFront, or similar services, it likely supports IPv6 through the provider's infrastructure even if the origin server is IPv4-only.`,
             ],
         },
@@ -824,8 +796,8 @@ export const IP_PAGE: SEOPageConfig = {
             heading: 'Frequently Asked Questions',
             paragraphs: [
                 `What is ${d}'s IP address?: The current IPv4 and IPv6 addresses for ${d} come from its DNS A and AAAA records.`,
-                `Does ${d} support IPv6?. If ${d} has AAAA records, it supports IPv6. If only A records are present, the domain is IPv4-only.`,
-                `How many IP addresses does ${d} have?, The total count of A and AAAA records indicates how many IP addresses ${d} uses. Multiple addresses suggest load balancing or CDN usage.`,
+                `Which IPv6 addresses were returned for ${d}? Check the AAAA records above.`,
+                `How many addresses were returned for ${d}? The counts above reflect one DNS response per record type.`,
                 `Why does ${d}'s IP address keep changing?, Domains using CDNs or cloud services often return different IP addresses based on your geographic location or current server load. This is normal behavior designed to optimize performance.`,
             ],
         },
@@ -855,7 +827,7 @@ export const IP_PAGE: SEOPageConfig = {
         {
             heading: 'Run a Free IP Lookup',
             paragraphs: [
-                'Enter any domain above to see its IPv4 and IPv6 addresses instantly. This IP lookup tool queries live DNS A and AAAA records and shows whether a domain supports dual-stack networking. No command-line tools or installations needed.',
+                'Enter any domain above to see its IPv4 and IPv6 addresses instantly. This IP lookup tool queries live DNS A and AAAA records and shows which addresses the resolver returned. No command-line tools or installations needed.',
                 'For more DNS details, use the A Record Lookup for in-depth IPv4 analysis, the NS Lookup to find the domain\'s authoritative nameservers, or the WHOIS Lookup to check domain registration and expiration dates.',
             ],
         },
@@ -867,15 +839,15 @@ export const IP_PAGE: SEOPageConfig = {
         },
         {
             question: 'How accurate is IP geolocation?',
-            answer: 'IP geolocation accuracy varies significantly. Country-level accuracy is typically above 95%. City-level accuracy ranges from 50% to 80% depending on the IP range and data provider. Street-level accuracy is generally unreliable. IP addresses assigned to CDNs, VPNs, or mobile networks may geolocate to the provider\'s data center rather than the actual user or server location.',
+            answer: 'Location estimates vary by network and provider. An address can identify a CDN edge or VPN exit, far from the actual server or user.',
         },
         {
             question: 'Why would a domain have multiple IP addresses?',
-            answer: 'Multiple IP addresses indicate that a domain uses load balancing, a CDN, or redundant hosting. DNS resolvers rotate through multiple A records (round-robin) to distribute traffic across servers. CDN providers like Cloudflare and AWS CloudFront return different IP addresses based on the user\'s geographic location to route traffic to the nearest edge server.',
+            answer: 'A network may publish multiple addresses for load balancing, availability or geographic routing. The DNS answer alone cannot confirm the deployment.',
         },
         {
             question: 'Can an IP lookup reveal my exact home address?',
-            answer: 'No. An IP lookup cannot determine your exact physical address. It can typically identify your ISP, approximate city or region, and sometimes your organization. Use this IP lookup tool to check what information is publicly visible for any domain. Only your ISP has records linking your IP address to your physical address, and they are legally required to protect that information.',
+            answer: 'An IP lookup can estimate the area associated with a network. It cannot provide a precise home address.',
         },
         {
             question: 'Does my domain need IPv6 support?',
@@ -888,17 +860,17 @@ export const IP_PAGE: SEOPageConfig = {
 
 export const RDAP_PAGE: SEOPageConfig = {
     slug: 'rdap',
-    title: (d) => `${d} RDAP Lookup: Full Registration Data`,
-    description: (d) => `RDAP lookup for ${d}. View complete domain registration data including registrar, status codes, nameservers, events, contacts, and DNSSEC via the modern RDAP protocol.`,
+    title: (d) => `${d} RDAP Lookup: Registration Data`,
+    description: (d) => `RDAP lookup for ${d}. View public domain registration data including registrar, status codes, nameservers, events, contacts, and DNSSEC via the modern RDAP protocol.`,
     h1: (d) => `${d} RDAP Lookup`,
-    intro: (d) => `Use this RDAP lookup tool to retrieve the full registration record for ${d}. RDAP (Registration Data Access Protocol) is the modern successor to WHOIS, providing structured, machine-readable domain registration data.`,
-    landingDescription: 'Free RDAP lookup tool: view complete domain registration data including registrar, dates, status codes, nameservers, events, and DNSSEC via the modern RDAP protocol.',
+    intro: (d) => `Use this RDAP lookup tool to retrieve available registration details for ${d}. RDAP (Registration Data Access Protocol) is the modern successor to WHOIS, providing structured, machine-readable domain registration data.`,
+    landingDescription: 'Free RDAP lookup tool: view public domain registration data including registrar, dates, status codes, nameservers, events, and DNSSEC via the modern RDAP protocol.',
     sections: (d) => [
         {
             heading: `RDAP Registration Data for ${d}`,
             paragraphs: [
                 `This RDAP lookup retrieves the authoritative registration record for ${d} directly from the domain registry. Unlike legacy WHOIS, RDAP returns structured JSON data with standardized fields, making it easier to parse and process programmatically.`,
-                `The RDAP response for ${d} includes the registrar of record, all registration events (created, updated, expires, transferred), domain status codes, nameserver delegation, and DNSSEC signing information. Contact details may be redacted for privacy compliance.`,
+                `The RDAP response for ${d} may include the registrar of record, registration events (created, updated, expires, transferred), domain status codes, nameserver delegation, and DNSSEC signing information. Contact details may be redacted for privacy compliance.`,
                 `RDAP data for ${d} comes from the registry responsible for the domain's TLD. For .com and .net domains, this is Verisign. For ccTLDs like .uk or .de, it's the respective country's registry. This data is the authoritative source of truth for ${d}'s registration.`,
             ],
         },
@@ -919,7 +891,7 @@ export const RDAP_PAGE: SEOPageConfig = {
         {
             heading: 'RDAP Events and Registration Timeline',
             paragraphs: [
-                `RDAP provides a complete event history for ${d}, including when the domain was first registered, when it was last updated, when it expires, and when it was transferred between registrars. This timeline is more comprehensive than what legacy WHOIS typically provides.`,
+                `RDAP can provide selected events for the registered domain behind ${d}, including when the domain was first registered, when it was last updated, when it expires, and when it was transferred between registrars. This timeline is more comprehensive than what legacy WHOIS typically provides.`,
                 `The "registration" event shows when ${d} was originally created. The "expiration" event indicates when the current registration period ends. Domains must be renewed before expiration to remain active. The "last changed" or "last update" event reflects the most recent modification to ${d}'s registration data.`,
             ],
         },
@@ -1000,40 +972,39 @@ export const RDAP_PAGE: SEOPageConfig = {
 
 export const PROPAGATION_PAGE: SEOPageConfig = {
     slug: 'propagation',
-    title: (d) => `${d} DNS Propagation Check: Compare Providers`,
-    description: (d) => `Check DNS propagation for ${d} across Cloudflare, Google, and DNS.SB. Compare results to verify DNS changes have propagated globally.`,
+    title: (d) => `${d} DNS Propagation Check`,
+    description: (d) => `Compare DNS records for ${d} from Cloudflare, Google and DNS.SB. See which answers differ and which lookups failed.`,
     h1: (d) => `${d} DNS Propagation`,
-    intro: (d) => `Compare DNS records for ${d} across multiple DNS-over-HTTPS providers to check if changes have propagated. Mismatches indicate records are still propagating.`,
-    landingDescription: 'Free DNS propagation checker: compare DNS records across Cloudflare, Google, and DNS.SB to verify your DNS changes have propagated globally.',
+    intro: (d) => `Compare answers for ${d} from three public resolvers. Caching, traffic routing and location can all affect the results. Agreement here cannot confirm worldwide propagation.`,
+    landingDescription: 'Compare DNS answers from Cloudflare, Google and DNS.SB. See record values, remaining cache times and lookup failures side by side.',
     sections: (d) => [
         {
-            heading: `${d} DNS Propagation Status`,
+            heading: `How to read the results for ${d}`,
             paragraphs: [
-                `This tool queries ${d}'s DNS records from three independent DNS-over-HTTPS providers simultaneously: Cloudflare (1.1.1.1), Google (8.8.8.8), and DNS.SB. By comparing the results, you can determine whether DNS changes have propagated across major resolvers.`,
-                `Records that match across all providers are fully propagated. Yellow-highlighted mismatches indicate records that differ between providers, which typically resolves within the TTL (Time to Live) period.`,
+                `Each row compares answers for one record type. The comparison ignores record order and differences in time to live (TTL). It excludes unavailable answers.`,
+                `An empty answer means the resolver returned no records for that type. NXDOMAIN means the resolver reported that a name does not exist. Check the target name if ${d} is an alias.`,
             ],
         },
         {
-            heading: 'How DNS Propagation Works',
+            heading: 'Why answers differ',
             paragraphs: [
-                `When you update a DNS record for ${d}, the change first appears on the authoritative nameservers. Recursive resolvers around the world continue serving cached copies of the old record until their TTL expires.`,
-                `Different resolvers may cache records for different durations, which is why ${d} may appear to have different records depending on which DNS server you query. This tool checks three major public resolvers simultaneously.`,
+                `Resolvers can keep a cached answer for ${d} until its TTL expires. A content delivery network may also return different addresses based on location or traffic, even when the configuration has stayed the same.`,
             ],
         },
         {
-            heading: `Interpreting ${d}'s Propagation Results`,
+            heading: `Checking a change to ${d}`,
             paragraphs: [
-                `If all three providers return identical results for ${d}, your DNS changes have fully propagated to major resolvers. Mismatches highlighted in yellow indicate that some providers still have cached old records.`,
-                `To speed up propagation, lower the TTL of ${d}'s records before making changes. A TTL of 300 seconds (5 minutes) ensures most resolvers pick up changes within minutes rather than hours.`,
+                `Compare the answers with the values you expect. Press Refresh to query the resolvers again. Each resolver may still return its own cached copy.`,
+                `Before a planned change, lower the TTL and allow the previous TTL to expire. Changing the TTL cannot shorten the lifetime of copies that resolvers already hold.`,
             ],
         },
     ],
     genericSections: [
         {
-            heading: 'What Is DNS Propagation?',
+            heading: 'What is DNS propagation?',
             paragraphs: [
-                'DNS propagation is the time it takes for DNS changes to spread across all DNS servers worldwide. When you update a DNS record, the change starts at your authoritative nameserver and gradually reaches recursive resolvers as their cached entries expire.',
-                'Propagation typically takes 1-48 hours depending on the TTL values of the previous records. Checking multiple providers gives you a quick view of propagation status.',
+                'When you change a DNS record, recursive resolvers may continue to serve an older cached answer. The time it takes for resolvers to pick up the change depends in part on the previous TTL.',
+                'This check samples three public resolvers from your browser. Different answers may reflect caching or deliberate traffic routing.',
             ],
         },
     ],
@@ -1048,37 +1019,35 @@ export const REVERSE_DNS_PAGE: SEOPageConfig = {
     title: (d) => `${d} Reverse DNS Lookup: PTR Records`,
     description: (d) => `Reverse DNS (PTR) lookup for ${d}. Find the hostnames associated with ${d}'s IP addresses.`,
     h1: (d) => `${d} Reverse DNS Lookup`,
-    intro: (d) => `Look up PTR (pointer) records for ${d}'s IP addresses. Reverse DNS maps IP addresses back to hostnames, useful for verifying server identity and email deliverability.`,
-    landingDescription: 'Free reverse DNS lookup tool, find PTR records for any domain\'s IP addresses. Verify server hostnames and check email deliverability configuration.',
+    intro: (d) => `Look up the hostnames that PTR records associate with the public IPv4 and IPv6 addresses returned for ${d}.`,
+    landingDescription: 'Look up PTR records for a domain’s public IPv4 and IPv6 addresses.',
     sections: (d) => [
         {
             heading: `Reverse DNS for ${d}`,
             paragraphs: [
-                `This tool first resolves ${d}'s A records to find its IPv4 addresses, then performs a reverse DNS lookup (PTR query) for each IP. The PTR record reveals the hostname the IP address is configured to resolve back to.`,
-                `Matching forward and reverse DNS (where the PTR hostname matches the original domain) is important for email delivery, as many mail servers reject messages from IPs without valid reverse DNS.`,
+                `This tool queries A and AAAA records for ${d}, then looks up PTR records for each public address. It skips private and special-use addresses.`,
+                `An address can have several PTR records or none. An unavailable answer means the query failed.`,
             ],
         },
         {
-            heading: `How Reverse DNS Works for ${d}`,
+            heading: `How to check a PTR hostname for ${d}`,
             paragraphs: [
-                `For each of ${d}'s IPv4 addresses, the IP is reversed (e.g., 1.2.3.4 becomes 4.3.2.1) and appended with .in-addr.arpa. A PTR query is then made for this reversed address to find the associated hostname.`,
-                `The PTR record is typically configured by the IP address owner (hosting provider or ISP), not the domain owner. If ${d}'s IPs lack PTR records, it may indicate the hosting provider hasn't configured reverse DNS.`,
+                `A PTR hostname may differ from ${d}. For forward confirmation, look up that hostname and check whether one of its A or AAAA records points back to the original address.`,
             ],
         },
         {
-            heading: `Why Reverse DNS Matters for ${d}`,
+            heading: 'Reverse DNS and email',
             paragraphs: [
-                `Reverse DNS is critical for email deliverability. Mail servers often reject email from IPs without valid PTR records. If ${d} sends email, its sending IPs should have PTR records that match the server hostname.`,
-                `Reverse DNS also helps with security auditing and network troubleshooting. Security teams use PTR lookups to identify the organization behind an IP address that appears in server logs.`,
+                `If you send mail from ${d}, check the address of the outbound mail server separately. Its address may differ from the website addresses shown here. The network operator usually manages PTR records.`,
             ],
         },
     ],
     genericSections: [
         {
-            heading: 'What Is Reverse DNS?',
+            heading: 'What is reverse DNS?',
             paragraphs: [
-                'Reverse DNS (rDNS) uses PTR records to map IP addresses to hostnames, the opposite of a standard A record lookup. For IPv4, reverse lookups query the in-addr.arpa zone.',
-                'Properly configured reverse DNS is critical for email deliverability. Most spam filters check that the sending server\'s IP has a valid PTR record matching the server\'s hostname.',
+                'Reverse DNS uses PTR records to map addresses to hostnames. The reverse lookup zone is in-addr.arpa for IPv4 and ip6.arpa for IPv6.',
+                'A PTR record alone cannot confirm server identity. To check forward DNS as well, resolve the returned hostname and look for the original address.',
             ],
         },
     ],
@@ -1091,23 +1060,23 @@ export const REVERSE_DNS_PAGE: SEOPageConfig = {
 export const SUBDOMAINS_PAGE: SEOPageConfig = {
     slug: 'subdomains',
     title: (d) => `${d} Subdomain Discovery: CT Log Scanner`,
-    description: (d) => `Discover subdomains of ${d} using Certificate Transparency logs. Find all SSL certificates issued for ${d} subdomains.`,
+    description: (d) => `Discover subdomains of ${d} using Certificate Transparency logs. See logged names and wildcard patterns separately.`,
     h1: (d) => `${d} Subdomain Discovery`,
-    intro: (d) => `Discover subdomains of ${d} by searching Certificate Transparency (CT) logs. This passive reconnaissance technique finds subdomains that have had SSL/TLS certificates issued for them.`,
-    landingDescription: 'Free subdomain discovery tool, find subdomains for any domain using Certificate Transparency logs. Passive reconnaissance with no direct scanning required.',
+    intro: (d) => `Discover subdomains of ${d} by searching Certificate Transparency (CT) logs. The results include logged names and wildcard patterns. They do not establish whether a host is online.`,
+    landingDescription: 'Free subdomain discovery tool, find subdomains for any domain using Certificate Transparency logs. Results come from public certificate records.',
     sections: (d) => [
         {
             heading: `${d} Subdomains from CT Logs`,
             paragraphs: [
                 `Certificate Transparency logs are public, append-only databases of all SSL/TLS certificates issued by participating Certificate Authorities. By searching these logs for ${d}, we can discover subdomains that have had certificates issued for them.`,
-                `This approach is passive, it doesn't send any traffic to ${d}'s servers. It only queries the public crt.sh database, making it safe and non-intrusive.`,
+                `LDNS queries crt.sh and can use CertSpotter as a backup. Neither lookup contacts the web server at ${d}.`,
             ],
         },
         {
             heading: `How Subdomain Discovery Works for ${d}`,
             paragraphs: [
                 `When a Certificate Authority issues an SSL/TLS certificate for any subdomain of ${d}, the certificate details are recorded in Certificate Transparency logs. These logs are publicly searchable.`,
-                `By querying crt.sh for %.${d}, we find all certificates ever issued for ${d} and its subdomains. The name_value fields from these certificates reveal subdomain names that may not be discoverable through other means.`,
+                `LDNS searches for names below ${d} in certificates that have yet to expire. Providers may limit the results. A wildcard does not identify any specific hostname.`,
             ],
         },
         {
@@ -1147,21 +1116,22 @@ function stub(slug: string, name: string, blurb: string, dataSource: SEOPageConf
                 heading: `${d} ${name}`,
                 paragraphs: [
                     `${blurb}`,
-                    `Use this tool to inspect the current state of ${d}'s configuration. The data is fetched live and reflects what every DNS resolver and web client sees right now.`
+                    `These results are a snapshot for ${d}. Answers can vary by location, resolver and time.`
                 ]
             },
             {
                 heading: `Why ${name} Matters`,
                 paragraphs: [
-                    `Understanding ${name.toLowerCase()} for ${d} helps with debugging email deliverability, diagnosing connectivity issues, auditing security posture, or simply confirming a recent configuration change has propagated.`,
-                    `If you're seeing unexpected results, double-check the DNS provider that serves ${d} and any recent zone-file edits.`
+                    `Compare the results for ${d} with your expected configuration.`,
+                    `If the values differ, check recent changes and the time of the lookup.`
                 ]
             },
             {
                 heading: `How LDNS Looks This Up`,
                 paragraphs: [
-                    `LDNS queries are issued live against authoritative public sources at the moment you load the page. There is no caching of historical results, what you see is what was returned just now.`,
-                    `Server-side calls (where applicable) are proxied through Cloudflare with edge caching, but every cache entry is invalidated frequently so the picture stays current.`
+                    dataSource === 'dns'
+                        ? `Your browser asks a public DNS resolver for ${d}. The resolver may return cached data until its time to live (TTL) expires.`
+                        : `This check can use cached responses. Refresh the page to repeat the lookup for ${d}.`
                 ]
             }
         ],
@@ -1171,17 +1141,17 @@ function stub(slug: string, name: string, blurb: string, dataSource: SEOPageConf
     };
 }
 
-export const AAAA_PAGE = stub('aaaa', 'AAAA Records', 'Lists every IPv6 address the domain resolves to.', 'dns', 'AAAA');
-export const CNAME_PAGE = stub('cname', 'CNAME Records', 'Reveals what the domain aliases to (canonical name).', 'dns', 'CNAME');
-export const CAA_PAGE = stub('caa', 'CAA Records', 'Specifies which Certificate Authorities are allowed to issue certificates for the domain.', 'dns', 'CAA');
-export const SOA_PAGE = stub('soa', 'SOA Record', 'Start of Authority: primary nameserver, admin contact, and zone refresh values.', 'dns', 'SOA');
-export const DKIM_PAGE = stub('dkim', 'DKIM Selectors', 'Probes 22 common DKIM selectors and shows discovered keys with algorithm and key length.', 'email');
-export const HEADERS_PAGE = stub('headers', 'HTTP Headers', 'Every response header returned by the domain, fetched server-side.', 'server');
+export const AAAA_PAGE = stub('aaaa', 'AAAA Records', 'Shows the IPv6 addresses returned by the resolver.', 'dns', 'AAAA');
+export const CNAME_PAGE = stub('cname', 'CNAME Records', 'Shows the target of a DNS alias.', 'dns', 'CNAME');
+export const CAA_PAGE = stub('caa', 'CAA Records', 'Checks the nearest CAA policy for standard and wildcard certificates, including inherited rules.', 'dns', 'CAA');
+export const SOA_PAGE = stub('soa', 'SOA Record', 'Shows the primary nameserver, contact, serial number and refresh settings for a DNS zone.', 'dns', 'SOA');
+export const DKIM_PAGE = stub('dkim', 'DKIM Selectors', 'Checks 22 common DKIM selectors and flags revoked or malformed key records. Other selectors may exist.', 'email');
+export const HEADERS_PAGE = stub('headers', 'HTTP Headers', 'Final response headers fetched by LDNS, excluding cookies and redirect locations.', 'server');
 export const SECURITY_HEADERS_PAGE = stub('security-headers', 'Security Headers', 'Audits HSTS, CSP, X-Content-Type-Options, X-Frame-Options, Referrer-Policy, and Permissions-Policy.', 'security');
-export const TLS_PAGE = stub('tls', 'TLS Certificate', 'Certificate details (issuer, validity, SANs), from public Certificate Transparency logs.', 'security');
-export const ASN_PAGE = stub('asn', 'ASN / Origin', 'Origin AS number, AS name, country, and announced prefix for every IP.', 'server');
-export const GEO_PAGE = stub('geo', 'IP Geolocation', 'Approximate geolocation, ISP, and ASN for every IP.', 'server');
-export const SECURITY_PAGE = stub('security', 'Security Analysis', 'Overall security grade: TLS, headers, HSTS preload, and well-known files.', 'security');
+export const TLS_PAGE = stub('tls', 'TLS Certificate', 'Latest logged TLS certificate by validity start, including issuer, validity and subject names.', 'security');
+export const ASN_PAGE = stub('asn', 'ASN / Origin', 'Origin AS numbers, first AS name and prefix registration country, with optional RIPEstat validation.', 'server');
+export const GEO_PAGE = stub('geo', 'IP Geolocation', 'Approximate location and ISP for each public IP address.', 'server');
+export const SECURITY_PAGE = stub('security', 'Security Analysis', 'Logged TLS certificates, CAA policy, DNSSEC, headers, HSTS preload and well-known files.', 'security');
 export const SERVER_PAGE = stub('server', 'Server Information', 'Headers, redirect chain, response time, technology stack, and security signals.', 'server');
 
 // ─── Master Registry ───────────────────────────────────────────────
@@ -1213,49 +1183,4 @@ export const SEO_PAGES: Record<string, SEOPageConfig> = {
     security: SECURITY_PAGE
 };
 
-/** All available page slugs for internal linking */
-export const ALL_PAGE_SLUGS = Object.keys(SEO_PAGES);
-
-/** Labels for display in internal links */
-export const PAGE_LABELS: Record<string, { label: string; shortDescription: string }> = {
-    mx: { label: 'MX Lookup', shortDescription: 'Mail servers & email delivery' },
-    ns: { label: 'NS Lookup', shortDescription: 'DNS hosting & delegation' },
-    a: { label: 'A Record Lookup', shortDescription: 'IPv4 addresses' },
-    aaaa: { label: 'AAAA Records', shortDescription: 'IPv6 addresses' },
-    cname: { label: 'CNAME Records', shortDescription: 'Canonical aliases' },
-    caa: { label: 'CAA Records', shortDescription: 'Certificate authority restrictions' },
-    soa: { label: 'SOA Record', shortDescription: 'Start of Authority' },
-    txt: { label: 'TXT Record Lookup', shortDescription: 'SPF, verification & more' },
-    spf: { label: 'SPF Record Checker', shortDescription: 'Email sender authorization' },
-    dmarc: { label: 'DMARC Checker', shortDescription: 'Email authentication policy' },
-    dkim: { label: 'DKIM Selectors', shortDescription: '22-selector probe' },
-    whois: { label: 'WHOIS Lookup', shortDescription: 'Registration & ownership info' },
-    ip: { label: 'IP Lookup', shortDescription: 'IPv4 & IPv6 addresses' },
-    asn: { label: 'ASN / Origin', shortDescription: 'AS number, name, country' },
-    geo: { label: 'IP Geolocation', shortDescription: 'Country, region, ISP' },
-    rdap: { label: 'RDAP Lookup', shortDescription: 'Full registration data via RDAP' },
-    propagation: { label: 'Propagation Check', shortDescription: 'Compare DNS across providers' },
-    'reverse-dns': { label: 'Reverse DNS', shortDescription: 'PTR record lookup' },
-    subdomains: { label: 'Subdomain Discovery', shortDescription: 'CT log subdomain scanner' },
-    headers: { label: 'HTTP Headers', shortDescription: 'Response headers, server-side' },
-    'security-headers': { label: 'Security Headers', shortDescription: 'HSTS, CSP, X-Frame-Options audit' },
-    tls: { label: 'TLS Certificate', shortDescription: 'Cert details from CT logs' },
-    server: { label: 'Server Information', shortDescription: 'Headers, redirects, tech stack' },
-    security: { label: 'Security Analysis', shortDescription: 'Overall grade + audit' }
-};
-
-/** Existing tool pages (for cross-linking from SEO pages) */
-export const EXISTING_PAGES: Record<string, { label: string; shortDescription: string; landingDescription: string; path: string }> = {
-    dns: {
-        label: 'DNS Lookup',
-        shortDescription: 'Complete DNS record lookup',
-        landingDescription: 'Free DNS lookup tool: check A, AAAA, MX, NS, TXT, CNAME, SOA, and all DNS record types for any domain. Instant, comprehensive results.',
-        path: '',
-    },
-    email: {
-        label: 'Email Security Checker',
-        shortDescription: 'Full email security analysis',
-        landingDescription: 'Free email security checker: analyze SPF, DMARC, MTA-STS, BIMI, and MX records to assess email authentication and deliverability for any domain.',
-        path: '/email',
-    },
-};
+export { ALL_PAGE_SLUGS, PAGE_LABELS, EXISTING_PAGES } from './toolLinks';

@@ -1,6 +1,6 @@
 <script lang="ts">
-  import Footer from '$lib/components/Footer.svelte';
-  import ContentNav from '$lib/components/ContentNav.svelte';
+  import Footer from '#lib/components/Footer.svelte';
+  import ContentNav from '#lib/components/ContentNav.svelte';
 
   let { children } = $props();
 </script>

@@ -1,115 +1,41 @@
 #!/usr/bin/env node
 
-import fs from 'fs';
-import path from 'path';
-import { fileURLToPath } from 'url';
+import { readFileSync, writeFileSync } from 'node:fs';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
-// Read version from package.json
-const packageJson = JSON.parse(
-  fs.readFileSync(path.join(__dirname, '../package.json'), 'utf8')
-);
-const version = packageJson.version;
-
-// Store-facing release notes. Only the newest RECENT_RELEASES versions are
-// published, the Chrome Web Store flags long stacked changelogs as spammy.
-// Full history lives in CHANGELOG.md. When you ship a version, add it to the
-// top of this list and delete anything beyond the newest few.
-const RECENT_RELEASES = 2;
-const releases = [
-  {
-    version: '1.8.4',
-    notes: [
-      'The Server tab now shows where the site\'s primary IP is located (city, country, and ISP), and the download menu can export all DNS records as a BIND zone file alongside CSV and JSON.'
-    ]
-  },
-  {
-    version: '1.8.3',
-    notes: [
-      'WHOIS/RDAP lookups are much faster and more reliable: LDNS now queries each registry\'s own RDAP server directly (using IANA\'s public directory) instead of going through the rdap.org proxy, which had become slow and flaky. Registries without RDAP (like .de) now say so immediately.'
-    ]
-  },
-  {
-    version: '1.8.2',
-    notes: [
-      'RDAP lookups for slow registries (some ccTLDs like .br) no longer time out: the registry data was arriving, just after our cutoff. The timeout now allows for rdap.org\'s occasional slow first answer.',
-      'After a week of regular use, LDNS asks once whether you would like to rate it or send feedback. Three clicks of "Later" and it never asks again.'
-    ]
-  },
-  {
-    version: '1.8.1',
-    notes: [
-      'Fixed: the extension follows the tab you are on again, and the side panel now updates as you browse.',
-      'Subdomain lookups are more reliable when crt.sh is having problems, and failures now explain what went wrong. You can add your own CertSpotter API key in Settings to remove the free-tier limit.'
-    ]
-  },
-  {
-    version: '1.8.0',
-    notes: [
-      'LDNS is now open source. The full extension and website source is at github.com/jmorf/ldns (MIT). You can read exactly what it does with your lookups.',
-      'Removed the marketplace ("For Sale") check, with it goes the last feature that contacted an LDNS server. The extension now has no backend: every lookup goes straight from your browser to public DNS and registry services.'
-    ]
-  },
-  {
-    version: '1.7.11',
-    notes: [
-      'Reliability hardening: every lookup now has a timeout, network outages show a clear error instead of "no records", international (IDN) domains work, long TXT records (SPF/DKIM) display correctly, and Refresh always fetches fresh data.'
-    ]
-  },
-  {
-    version: '1.7.10',
-    notes: [
-      'Report a bug / send feedback, links in Settings and the popup footer open a prefilled GitHub issue. Nothing is sent until you submit it.'
-    ]
-  }
-];
-
-if (releases[0]?.version !== version) {
-  console.warn(
-    `WARNING: newest release note is v${releases[0]?.version} but package.json is v${version}: update the releases list in scripts/generate-store-description.js`
-  );
+const file = name => new URL('../' + name, import.meta.url);
+const pkg = JSON.parse(readFileSync(file('package.json'), 'utf8'));
+const changelog = readFileSync(file('CHANGELOG.md'), 'utf8');
+const latest = changelog.split(/^## /m)[1];
+const notes = latest?.split('### Release notes')[1]?.split('###')[0].trim();
+if (!latest?.startsWith(`[${pkg.version}]`) || !notes) {
+  throw new Error(`Add a Release notes section for ${pkg.version} at the top of CHANGELOG.md`);
 }
 
-const changelog = releases
-  .slice(0, RECENT_RELEASES)
-  .map((r) => `v${r.version}\n${r.notes.map((n) => `• ${n}`).join('\n')}`)
-  .join('\n\n');
+const description = `Check a DNS change without leaving the page. Open LDNS to look up the current hostname, or type a domain. Refresh to see which records changed. Compare Cloudflare, Google and DNS.SB side by side, including response times and any resolver errors.
 
-const description = `LDNS puts a complete DNS and domain toolkit one click away: DNS records, WHOIS/RDAP registration data, email authentication, server details, and subdomain discovery. It works on the site you're already on, or any domain you type.
+DOMAIN TOOLS
 
-WHAT IT DOES
-
-• DNS lookups over encrypted DNS-over-HTTPS, with a choice of three public resolvers and a Compare view that highlights propagation mismatches between them
-• Reverse DNS and origin-network (ASN) details shown inline next to each address
-• WHOIS/RDAP registration data with domain age, expiry countdown, and DNSSEC status
-• Email security check-up covering SPF, DMARC, DKIM, BIMI, and MTA-STS, with the sending provider detected automatically
-• Server insights: response headers, redirect-chain tracing, response time, a security-headers audit, HTTP/3 detection, and identification of the technology stack behind the site
-• Subdomain discovery by scanning Certificate Transparency logs
-• Click-to-copy on every value, CSV/JSON export, side-panel mode, system/light/dark theme, and deep links to full reports on ldns.com
+• Follow aliases and inspect DNS records, TTLs, reverse DNS and certificate issuer policies.
+• Check registration dates, registrar, domain status and DNSSEC using registry and resolver data.
+• See where incoming mail goes. Review SPF, DMARC, DKIM, BIMI, MTA-STS and TLS reporting.
+• Inspect redirects, response headers, advertised HTTP/3 support, server technology and approximate IP location.
+• Find network operators and check route authorization with RPKI on request.
+• Search public certificate logs for subdomains. Wildcard patterns appear separately.
+• Copy results or download CSV, JSON and BIND zone snapshots. Keep the tools open in the side panel or sidebar.
 
 PRIVACY
 
-No accounts, no analytics, no tracking, no backend. Every lookup goes directly from your browser to public DNS, registry, and Certificate Transparency services. Nothing is ever sent to an LDNS server. Recent searches are stored only on your device. And you don't have to take my word for it: the source is public at github.com/jmorf/ldns. Full policy: ldns.com/extension/privacy
+Opening LDNS looks up the active hostname or restores a recent lookup. While the panel follows the active tab, changing sites starts new lookups. Your browser sends hostnames and related addresses directly to DNS resolvers, public lookup services and the servers you inspect. These services can see your IP address. LDNS strips the page path and query from the address before a lookup.
 
-WHAT'S NEW
+Recent searches stay on this device and can be cleared. The extension has no analytics, advertising or account requirement. Route checks send the selected network prefix and origin ASN to RIPEstat. An optional CertSpotter key goes only to CertSpotter. Opening a full report on ldns.com shares the selected hostname and resolver choice with the website.
 
-${changelog}
+WHAT'S NEW IN ${pkg.version}
 
-LINKS
+${notes.replace(/^- /gm, '• ')}
 
-Website: ldns.com
-Privacy policy: ldns.com/extension/privacy
-Source code and issues: github.com/jmorf/ldns
-Contact: @jmorf on X
+Privacy policy: https://ldns.com/extension/privacy
+Source and support: https://github.com/jmorf/ldns
 `;
 
-// Write the description
-fs.writeFileSync(
-  path.join(__dirname, '../STORE_DESCRIPTION.txt'),
-  description
-);
-
-console.log(`Generated STORE_DESCRIPTION.txt for v${version}`);
-console.log(`Character count: ${description.length}`);
+writeFileSync(file('STORE_DESCRIPTION.txt'), description);
+console.log(`Generated STORE_DESCRIPTION.txt for v${pkg.version} (${description.length} characters)`);

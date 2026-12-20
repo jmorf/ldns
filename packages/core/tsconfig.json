@@ -13,7 +13,6 @@
     "allowJs": false,
     "resolveJsonModule": true,
     "types": ["vitest/globals"],
-    "baseUrl": ".",
     "paths": {
       "@ldns/core": ["./src/index.ts"],
       "@ldns/core/*": ["./src/*"]

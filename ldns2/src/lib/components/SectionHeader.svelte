@@ -1,6 +1,6 @@
 <script lang="ts">
-    import { browser } from "$app/environment";
-    import { page } from "$app/stores";
+    import { browser } from "$app/env";
+    import { page } from "$app/state";
 
     interface Props {
         id: string;
@@ -19,7 +19,7 @@
     // Function to copy section link to clipboard
     function copyHashLink(sectionId: string) {
         if (browser) {
-            const url = `${window.location.origin}${$page.url.pathname}#${sectionId}`;
+            const url = `${window.location.origin}${page.url.pathname}#${sectionId}`;
             navigator.clipboard.writeText(url).then(() => {
                 console.log('Link copied to clipboard:', url);
             }).catch(err => {

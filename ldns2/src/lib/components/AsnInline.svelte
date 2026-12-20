@@ -12,6 +12,7 @@
     <span class="text-fg">AS{info.asn}</span>
     {#if info.country}<span class="text-fg-subtle">·</span><span>{info.country}</span>{/if}
     {#if info.asName}<span class="text-fg-subtle">·</span><span class="text-fg-muted truncate max-w-[220px]" title={info.asName}>{info.asName}</span>{/if}
+    {#each info.origins?.slice(1) ?? [] as origin}<span class="text-fg">AS{origin}</span>{/each}
     {#if info.prefix}<span class="text-fg-subtle">·</span><span class="text-fg-subtle">{info.prefix}</span>{/if}
   </span>
 {/if}

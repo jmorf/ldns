@@ -1,39 +1,17 @@
-import { domain } from "$lib/state.svelte";
-import { onMount } from "svelte";
+import { getDomain } from '#lib/state.svelte.ts';
+import { onMount } from 'svelte';
 
-/**
- * Shared composable for SEO tool pages.
- *
- * Encapsulates the common lifecycle logic every tool page needs:
- * - Calls `lookupFn` on mount when a valid domain is present
- * - Tracks domain name changes via `$effect` and re-fetches automatically
- * - Returns a `handleRefresh` function wired to `domain.refreshTool`
- *
- * @param lookupFn - Async function that performs the lookup (should include the domain validity check)
- * @param refreshTool - Which tool category to refresh: 'dns', 'email', 'rdap', 'server', 'security', 'propagation', or 'subdomains'
- * @returns Object containing `handleRefresh`
- */
+/** The keyed domain layout remounts the page when the domain changes. */
 export function useToolPage(
-    lookupFn: () => Promise<void>,
-    refreshTool: 'dns' | 'email' | 'rdap' | 'server' | 'security' | 'propagation' | 'subdomains'
-): { handleRefresh: () => Promise<void> } {
-    let currentDomain = domain.name;
+    lookup: (force: boolean) => Promise<unknown>,
+    tool: 'dns' | 'email' | 'rdap' | 'propagation'
+) {
+    const domain = getDomain();
+    onMount(() => { if (domain.isValid) void lookup(false); });
 
-    $effect(() => {
-        if (domain.name && domain.name !== currentDomain) {
-            currentDomain = domain.name;
-            lookupFn();
-        }
-    });
-
-    onMount(() => {
-        if (domain.name && domain.isValid) {
-            lookupFn();
-        }
-    });
-
-    async function handleRefresh(): Promise<void> {
-        await domain.refreshTool(refreshTool);
+    async function handleRefresh() {
+        domain.resetToolState(tool);
+        await lookup(true);
     }
 
     return { handleRefresh };

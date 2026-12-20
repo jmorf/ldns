@@ -69,7 +69,7 @@
             <div class="flex items-center justify-between mb-3">
                 <h4 class="text-md font-medium text-fg">Records</h4>
                 <ExportButton
-                    data={records.map(r => ({ type: recordType, ...r }))}
+                    data={records.map(r => ({ ...r, type: recordType }))}
                     filename={`${domain}-${recordType.toLowerCase()}-records`}
                     variant="dropdown"
                     size="sm"

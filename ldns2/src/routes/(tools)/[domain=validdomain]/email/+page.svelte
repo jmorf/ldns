@@ -1,25 +1,27 @@
 <script lang="ts">
     import { onMount } from "svelte";
-    import { domain } from "$lib/state.svelte";
-    import ToolPage from "$lib/components/ToolPage.svelte";
-    import RefreshButton from "$lib/components/RefreshButton.svelte";
-    import ShareButton from "$lib/components/ShareButton.svelte";
-    import SectionHeader from "$lib/components/SectionHeader.svelte";
-    import MetricsGrid from "$lib/components/MetricsGrid.svelte";
-    import StatStrip from "$lib/components/StatStrip.svelte";
-    import EmailAnalysisSection from "$lib/components/EmailAnalysisSection.svelte";
-    import CopyButton from "$lib/components/CopyButton.svelte";
-    import { browser } from "$app/environment";
-    import SEO from "$lib/components/SEO.svelte";
-    import SPFAnalyzer from "$lib/components/SPFAnalyzer.svelte";
-    import SpfLookupBudget from "$lib/components/SpfLookupBudget.svelte";
-    import EmailProviderDetector from "$lib/components/EmailProviderDetector.svelte";
-    import DMARCAnalyzer from "$lib/components/DMARCAnalyzer.svelte";
-    import MTASTSAnalyzer from "$lib/components/MTASTSAnalyzer.svelte";
-    import BIMIAnalyzer from "$lib/components/BIMIAnalyzer.svelte";
-    import { page } from "$app/stores";
-    import FaqJsonLd from "$lib/components/FaqJsonLd.svelte";
-    import { generateEmailFaqJsonLd } from "$lib/utils/faqJsonLd";
+    import { goto } from "$app/navigation";
+    import { getDomain } from "#lib/state.svelte.ts";
+    import ToolPage from "#lib/components/ToolPage.svelte";
+    import RefreshButton from "#lib/components/RefreshButton.svelte";
+    import ShareButton from "#lib/components/ShareButton.svelte";
+    import SectionHeader from "#lib/components/SectionHeader.svelte";
+    import { emailSummary, mxStatus, mxExplanation, tlsRptSummary } from "@ldns/core/email-query";
+    import StatStrip from "#lib/components/StatStrip.svelte";
+    import CopyButton from "#lib/components/CopyButton.svelte";
+    import { browser } from "$app/env";
+    import SEO from "#lib/components/SEO.svelte";
+    import SPFAnalyzer from "#lib/components/SPFAnalyzer.svelte";
+    import SpfLookupBudget from "#lib/components/SpfLookupBudget.svelte";
+    import EmailProviderDetector from "#lib/components/EmailProviderDetector.svelte";
+    import DMARCAnalyzer from "#lib/components/DMARCAnalyzer.svelte";
+    import MTASTSAnalyzer from "#lib/components/MTASTSAnalyzer.svelte";
+    import BIMIAnalyzer from "#lib/components/BIMIAnalyzer.svelte";
+    import { page } from "$app/state";
+    import FaqJsonLd from "#lib/components/FaqJsonLd.svelte";
+    import { generateEmailFaqJsonLd } from "#lib/utils/faqJsonLd.ts";
+
+    const domain = getDomain();
 
     // Look up email records
     async function lookupEmailRecords() {
@@ -32,7 +34,8 @@
 
     // Handle refresh
     async function handleRefresh() {
-        await domain.refreshTool("email");
+        domain.resetToolState("email");
+        await lookupEmailRecords();
     }
 
     // Handle navigation to email sections
@@ -42,7 +45,7 @@
             if (element) {
                 element.scrollIntoView({ behavior: 'smooth' });
                 // Update URL hash
-                history.replaceState(null, '', `${window.location.pathname}#${sectionId}`);
+                void goto('#' + sectionId, { replace: true, shallow: true, state: page.state });
             }
         }
     }
@@ -54,59 +57,7 @@
             : null
     );
 
-    // Email summary data for micro cards
-    const emailSummary = $derived(() => {
-        const data = domain.toolState.email.data;
-        if (!data) return [];
-
-        return [
-            {
-                type: "MX",
-                title: "Mail Server",
-                description: "Mail exchange servers",
-                count: data.mx?.length || 0,
-                hasData: (data.mx?.length || 0) > 0,
-                color: "pink" as const,
-                sectionId: "provider"
-            },
-            {
-                type: "SPF",
-                title: "SPF Protection", 
-                description: "Sender Policy Framework",
-                count: data.spf?.length || 0,
-                hasData: (data.spf?.length || 0) > 0,
-                color: "emerald" as const,
-                sectionId: "spf"
-            },
-            {
-                type: "DMARC",
-                title: "DMARC Policy",
-                description: "Domain-based Message Authentication",
-                count: data.dmarc?.length || 0,
-                hasData: (data.dmarc?.length || 0) > 0,
-                color: "fuchsia" as const,
-                sectionId: "dmarc"
-            },
-            {
-                type: "MTA-STS",
-                title: "MTA-STS",
-                description: "Mail Transfer Agent Strict Transport Security",
-                count: data.mtaSts?.length || 0,
-                hasData: (data.mtaSts?.length || 0) > 0,
-                color: "blue" as const,
-                sectionId: "mta-sts"
-            },
-            {
-                type: "BIMI",
-                title: "BIMI",
-                description: "Brand Indicators for Message Identification",
-                count: data.bimi?.length || 0,
-                hasData: (data.bimi?.length || 0) > 0,
-                color: "yellow" as const,
-                sectionId: "bimi"
-            }
-        ];
-    });
+    const data = $derived(domain.toolState.email.data);
 
     onMount(() => {
         // Auto-lookup email records when page loads if we don't have data
@@ -145,8 +96,8 @@
 </style>
 
 <SEO 
-    title="{$page.params.domain} Email Security Checker"
-    description="Email security checker for {$page.params.domain}. Check SPF, DMARC, MX records, and email security settings to ensure proper email delivery and protection."
+    title="{page.params.domain} Email Security Checker"
+    description="Email security checker for {page.params.domain}. Check published MX, SPF, DMARC, MTA-STS, TLS reporting and BIMI records."
 />
 
 <FaqJsonLd faqData={faqJsonLd} />
@@ -169,77 +120,88 @@
         </div>
     {/snippet}
 
-    <!-- Email security at a glance: one cell per mechanism, click to jump
-         to its analysis section -->
-    <div class="mb-8" id="summary">
-        <StatStrip
-            cols="grid-cols-2 sm:grid-cols-3 lg:grid-cols-5"
-            stats={emailSummary().map((item) => ({
-                label: item.type,
-                value: item.hasData
-                    ? `${item.count} record${item.count === 1 ? '' : 's'}`
-                    : 'Missing',
-                tone: item.hasData ? ('ok' as const) : undefined,
-                onclick: () => navigateToSection(item.sectionId)
-            }))}
-        />
-    </div>
-    
-    <!-- Email Provider Analysis -->
-    <div class="mb-8">
-        <SectionHeader id="provider" title="Email Provider Analysis" />
-        
-        <EmailProviderDetector
-            mxRecords={domain.toolState.email.data?.mx}
-            variant="detailed"
-        />
-    </div>
-    
-    <!-- SPF Records and Analysis -->
-    <div class="mb-8">
-        <SectionHeader id="spf" title="SPF - Sender Policy Framework" />
-        
-        <SPFAnalyzer
-            txtRecords={domain.toolState.email.data?.txt}
-            variant="detailed"
-        />
-
-        <div class="mt-4">
-            <SpfLookupBudget
-                domain={domain.rootDomain || domain.name}
-                hasSpf={(domain.toolState.email.data?.spf?.length ?? 0) > 0}
+    {#if data}
+        <div class="mb-8 space-y-3" id="summary">
+            <StatStrip
+                cols="grid-cols-3"
+                stats={emailSummary(domain.name, data).map(stat => ({
+                    ...stat,
+                    onclick: () => navigateToSection(stat.label === 'MX' ? 'provider' : stat.label.toLowerCase())
+                }))}
             />
+            {#if data.unavailable.length}
+                <p class="text-warn-400 text-sm">Incomplete results. Could not check {data.unavailable.join(', ')}.</p>
+            {/if}
+            <div class="flex flex-wrap gap-4 text-sm">
+                <a class="text-primary-400 hover:underline" href={`/${domain.name}/dkim`}>Check common DKIM selectors</a>
+                {#if domain.rootDomain && domain.rootDomain !== domain.name}
+                    <a class="text-primary-400 hover:underline" href={`/${domain.rootDomain}/email?ep=${domain.queryConfig.endpoint}`}>Check mail for {domain.rootDomain}</a>
+                {/if}
+            </div>
         </div>
-    </div>
 
-    <!-- DMARC Records and Analysis -->
-    <div class="mb-8">
-        <SectionHeader id="dmarc" title="DMARC - Domain-based Message Authentication" />
-        
-        <DMARCAnalyzer
-            dmarcRecords={domain.toolState.email.data?.dmarc}
-            variant="detailed"
-        />
-    </div>
+        <div class="mb-8">
+            <SectionHeader id="provider" title="Mail delivery" />
+            {#if data.unavailable.includes('MX')}
+                <p class="text-warn-400">MX lookup unavailable.</p>
+            {:else if data.nonexistent}
+                <p class="text-fg-muted">Domain does not exist (NXDOMAIN).</p>
+            {:else}
+                <p class="text-fg-muted text-sm mb-3">{mxExplanation[mxStatus(data.mx)]}</p>
+                {#if data.mx.length}
+                    <EmailProviderDetector mxRecords={data.mx} provider={data.provider} />
+                {/if}
+            {/if}
+        </div>
 
-    <!-- MTA-STS Records and Analysis -->
-    <div class="mb-8">
-        <SectionHeader id="mta-sts" title="MTA-STS - Mail Transfer Agent Strict Transport Security" />
-        
-        <MTASTSAnalyzer
-            mtaStsRecords={domain.toolState.email.data?.mtaSts}
-            variant="detailed"
-        />
-    </div>
+        <div class="mb-8">
+            <SectionHeader id="spf" title="SPF" />
+            {#if data.unavailable.includes('SPF')}
+                <p class="text-warn-400">SPF lookup unavailable.</p>
+            {:else}
+                <SPFAnalyzer txtRecords={data.spf} variant="detailed" />
+                {#if data.spfAnalysis}
+                    <div class="mt-4">
+                        <SpfLookupBudget domain={domain.name} endpoint={domain.queryConfig.endpoint} record={data.spfAnalysis.raw} />
+                    </div>
+                {/if}
+            {/if}
+        </div>
 
-    <!-- BIMI Records and Analysis -->
-    <div class="mb-8">
-        <SectionHeader id="bimi" title="BIMI - Brand Indicators for Message Identification" />
-        
-        <BIMIAnalyzer
-            bimiRecords={domain.toolState.email.data?.bimi}
-            variant="detailed"
-        />
-    </div>
+        <div class="mb-8">
+            <SectionHeader id="dmarc" title="DMARC" />
+            {#if data.unavailable.includes('DMARC')}
+                <p class="text-warn-400">DMARC policy discovery unavailable.</p>
+            {:else}
+                <DMARCAnalyzer domain={domain.name} lookup={data} />
+            {/if}
+        </div>
 
+        <div class="mb-8">
+            <SectionHeader id="tls-rpt" title="TLS reporting (TLS-RPT)" />
+            {#if !data.unavailable.includes('TLS-RPT')}
+                <p class="text-sm text-fg-muted break-all">{tlsRptSummary(data.tlsRpt)}</p>
+                {#each data.tlsRpt as record}
+                    <div class="flex items-center gap-2 text-sm mt-2">
+                        <span class="font-mono break-all">{record.data}</span>
+                        <CopyButton text={record.data} size="sm" variant="compact" />
+                    </div>
+                {/each}
+            {:else}
+                <p class="text-warn-400">TLS reporting lookup unavailable.</p>
+            {/if}
+        </div>
+        {#if !data.unavailable.includes('MTA-STS')}
+            <div class="mb-8">
+                <SectionHeader id="mta-sts" title="MTA-STS" />
+                <MTASTSAnalyzer mtaStsRecords={data.mtaSts} variant="detailed" />
+            </div>
+        {/if}
+        {#if data.bimi.length || !data.unavailable.some(label => label.startsWith('BIMI'))}
+            <div class="mb-8">
+                <SectionHeader id="bimi" title="BIMI" />
+                <BIMIAnalyzer bimiRecords={data.bimi} variant="detailed" />
+            </div>
+        {/if}
+    {/if}
 </ToolPage>

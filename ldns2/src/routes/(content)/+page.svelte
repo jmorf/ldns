@@ -1,10 +1,10 @@
 <script lang="ts">
-  import DomainForm from '$lib/components/DomainForm.svelte';
-  import SEO from '$lib/components/SEO.svelte';
-  import TerminalDemo from '$lib/components/TerminalDemo.svelte';
-  import Eyebrow from '$lib/components/Eyebrow.svelte';
+  import DomainForm from '#lib/components/DomainForm.svelte';
+  import SEO from '#lib/components/SEO.svelte';
+  import TerminalDemo from '#lib/components/TerminalDemo.svelte';
+  import Eyebrow from '#lib/components/Eyebrow.svelte';
   import { ArrowRight, Database, AtSign, Cpu, ShieldCheck, Network } from 'lucide-svelte';
-  import { SiGooglechrome, SiFirefoxbrowser } from '@icons-pack/svelte-simple-icons';
+  import BrandIcon from '#lib/components/BrandIcon.svelte';
 
   interface Feature {
     n: string;
@@ -108,7 +108,7 @@
     </h2>
     <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
       {#each features as f}
-        {@const Icon = f.icon}
+        {const Icon = $derived(f.icon)}
         <a
           href={f.href}
           class="group flex flex-col bg-surface-2 border border-line rounded-xl p-5 hover:border-primary-500/30 transition-colors"
@@ -179,7 +179,7 @@
             rel="noopener noreferrer"
             class="inline-flex items-center gap-2 px-4 py-2 bg-surface-2 border border-line rounded-lg text-fg hover:border-primary-500/40 transition-colors"
           >
-            <SiGooglechrome size={16} />
+            <BrandIcon name="chrome" size={16} />
             <span class="text-sm">Add to Chrome</span>
           </a>
           <a
@@ -188,7 +188,7 @@
             rel="noopener noreferrer"
             class="inline-flex items-center gap-2 px-4 py-2 bg-surface-2 border border-line rounded-lg text-fg hover:border-primary-500/40 transition-colors"
           >
-            <SiFirefoxbrowser size={16} />
+            <BrandIcon name="firefox" size={16} />
             <span class="text-sm">Add to Firefox</span>
           </a>
         </div>

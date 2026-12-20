@@ -15,7 +15,7 @@ This is an npm workspace with three packages:
 |---|---|
 | `packages/core/` | `@ldns/core`: pure TypeScript lookup logic (DNS, RDAP, email, server, security, TLS, ASN, PTR, subdomains, DKIM). No DOM, no `chrome.*`, no SvelteKit. Shared by both apps. |
 | `ldns-ext/` | The browser extension (Svelte 5, Manifest V3, Chrome + Firefox). |
-| `ldns2/` | The ldns.com website (SvelteKit 5 on Cloudflare Workers). |
+| `ldns2/` | The ldns.com website (SvelteKit 3 and Svelte 5 on Cloudflare Workers). |
 
 **Always run `npm install` from the repository root**. The apps depend on the local `@ldns/core` package via the workspace, so installing inside a subdirectory will not resolve it.
 
@@ -28,7 +28,7 @@ npm test --workspaces            # all tests
 npm run check --workspaces       # type-check everything
 
 # Extension
-npm run dev -w ldns-ext          # Vite dev build
+npm run dev -w ldns-ext          # Rebuild the unpacked extension on changes
 npm run build -w ldns-ext        # Chrome build → ldns-ext/dist/
 npm run build:firefox -w ldns-ext
 
@@ -65,13 +65,13 @@ This appends a `Signed-off-by:` line. The full DCO text is at [developercertific
 Match the surrounding code: it's consistent, and consistency beats personal preference. A few conventions worth knowing:
 
 - **Comments explain *why*, not *what*.** The codebase leans on comments that capture non-obvious reasoning (protocol quirks, why a timeout is the value it is, why a guard exists). Please keep that up.
-- **New network calls in `packages/core/` go through `fetchWithTimeout`** and accept an optional `AbortSignal`, no bare `fetch`. Every request must have a timeout and be cancellable.
+- **New network calls in `packages/core/` use the deadline helpers in `fetch-utils.ts`** and accept an optional `AbortSignal`. Use `fetchJson` for bounded JSON reads. Every request must have a timeout and be cancellable.
 - **Any remote-derived value used as a link must go through `safeHttpUrl`.** DNS/RDAP/CT data is attacker-controlled.
 - **No em dashes, en dashes or double hyphens** in code, comments, docs or UI copy. Rewrite the
   sentence instead. Regular hyphens in compound words are fine.
 - **First person singular in user-facing copy.** Use "LDNS" for what the software does and "I"
   for the maintainer, never "we".
-- **Server endpoints that fetch a user-supplied host must apply the SSRF guard** (`ensurePublicHost` + `assertRedirectTarget`). Read [SECURITY.md](./SECURITY.md) first.
+- **Server endpoints that fetch a user-supplied host must apply the SSRF guard** (`publicTarget` with its returned guard and signal). Read [SECURITY.md](./SECURITY.md) first.
 
 ## What I'm unlikely to merge
 

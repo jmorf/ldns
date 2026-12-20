@@ -1,4 +1,4 @@
-import psl from 'psl';
+import { parseDomain } from '@ldns/core/domain-parser';
 
 export interface RelatedDomain {
     domain: string;
@@ -110,11 +110,9 @@ export function generateRelatedDomains(domain: string): RelatedDomain[] {
     };
     
     try {
-        const parsed = psl.parse(domain);
-        if (!parsed || parsed.error) return related;
-        
-        const { sld, tld, subdomain } = parsed as psl.ParsedDomain;
-        
+        const { sld, tld, subdomain, isValid } = parseDomain(domain);
+        if (!isValid) return related;
+
         // 1. Parent domain (if current is subdomain)
         if (subdomain) {
             const parentDomain = `${sld}.${tld}`;

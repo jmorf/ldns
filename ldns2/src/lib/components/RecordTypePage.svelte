@@ -1,72 +1,64 @@
 <script lang="ts">
-  /**
-   * Reusable page shell for "lookup record type X for this domain" pages.
-   * Used by /aaaa, /caa, /soa, /cname and could replace the duplicate logic
-   * in /a, /mx, /ns, /txt eventually.
-   */
-  import { domain } from '$lib/state.svelte';
-  import { onMount } from 'svelte';
-  import { page } from '$app/stores';
+  import DnsAnswers from '#lib/components/DnsAnswers.svelte';
+  import { getDomain, type DnsRecordResult } from '#lib/state.svelte.ts';
+  import { useToolPage } from '#lib/utils/useToolPage.svelte.ts';
+  import FaqJsonLd from './FaqJsonLd.svelte';
+  import type { FaqPage } from '#lib/utils/faqJsonLd.ts';
   import SEOToolPage from './SEOToolPage.svelte';
   import RefreshButton from './RefreshButton.svelte';
   import ShareButton from './ShareButton.svelte';
   import CopyButton from './CopyButton.svelte';
-  import SkeletonRows from './SkeletonRows.svelte';
   import SEO from './SEO.svelte';
-  import type { SEOPageConfig } from '$lib/utils/seoContent';
+  import type { SEOPageConfig } from '#lib/utils/seoContent.ts';
+
+  const domain = getDomain();
 
   interface Props {
-    recordType: string;
-    title: string;
-    description: string;
-    emptyMessage: string;
     config: SEOPageConfig;
+    faq?: (name: string, records: DnsRecordResult[]) => FaqPage | null;
   }
-  let { recordType, title, description, emptyMessage, config }: Props = $props();
-
-  async function load() {
-    if (!domain.name || !domain.isValid) return;
-    await domain.lookupDnsRecordsWithToolState(recordType);
-  }
-
-  onMount(() => {
-    if (!domain.toolState.dns?.data?.[recordType]) load();
-  });
-
-  const records = $derived((domain.toolState.dns?.data?.[recordType] ?? []) as Array<{ data: string; ttl: number }>);
-  const hasData = $derived(domain.toolState.dns?.hasData);
+  let { config, faq }: Props = $props();
+  const recordType = $derived(config.recordType ?? config.slug.toUpperCase());
+  const { handleRefresh } = useToolPage(() => domain.lookupDnsRecordsWithToolState(recordType), 'dns');
+  const records = $derived(domain.toolState.dns.data?.[recordType] ?? []);
 </script>
 
-<SEO title="{$page.params.domain} {recordType} Record Lookup" description={description.replace('{domain}', $page.params.domain ?? '')} />
+<SEO title={config.title(domain.name)} description={config.description(domain.name)} />
+{#if faq && domain.toolState.dns.hasData && !domain.dnsIssues[recordType]}
+  <FaqJsonLd faqData={faq(domain.name, records)} />
+{/if}
 
 <SEOToolPage
   {config}
   domainName={domain.name}
-  isLoading={domain.toolState.dns?.loading}
-  error={domain.toolState.dns?.error}
+  isLoading={domain.toolState.dns.loading}
+  error={domain.toolState.dns.error}
 >
   {#snippet actions()}
     <ShareButton />
-    <RefreshButton onClick={load} loading={domain.toolState.dns?.loading} variant="secondary" />
+    <RefreshButton onClick={handleRefresh} loading={domain.toolState.dns.loading} variant="secondary" />
   {/snippet}
 
-  {#if domain.toolState.dns?.loading && !hasData}
-    <SkeletonRows rows={3} />
-  {:else if records.length > 0}
-    <div class="bg-surface border border-line rounded-xl divide-y divide-line">
-      {#each records as record}
-        <div class="p-4 flex items-start justify-between gap-3 hover:bg-surface-2/50 transition-colors">
-          <div class="flex-1 min-w-0">
-            <p class="font-mono text-sm text-fg break-all">{record.data}</p>
-            <p class="text-[11px] text-fg-subtle mt-1">TTL: <span class="font-mono tabular-nums text-fg-muted">{record.ttl}s</span></p>
+  <DnsAnswers showAliases={recordType !== 'CNAME'}>
+    {#if records.length > 0}
+      <div class="bg-surface border border-line rounded-xl divide-y divide-line">
+        {#each records as record}
+          <div class="p-4 flex items-start justify-between gap-3 hover:bg-surface-2/50 transition-colors">
+            <div class="flex-1 min-w-0">
+              {#if record.owner && record.owner !== domain.name}
+                <p class="text-xs text-fg-muted break-all">Owner · {record.owner}</p>
+              {/if}
+              <p class="font-mono text-sm text-fg break-all">{record.data}</p>
+              <p class="text-[11px] text-fg-subtle mt-1">TTL <span class="font-mono tabular-nums text-fg-muted">{record.ttl}s</span></p>
+            </div>
+            <CopyButton text={record.data} size="sm" variant="compact" />
           </div>
-          <CopyButton text={record.data} size="sm" variant="compact" />
-        </div>
-      {/each}
-    </div>
-  {:else if hasData}
-    <div class="bg-surface border border-line rounded-xl p-8 text-center">
-      <p class="text-sm text-fg-muted">{emptyMessage}</p>
-    </div>
-  {/if}
+        {/each}
+      </div>
+    {:else}
+      <div class="bg-surface border border-line rounded-xl p-8 text-center">
+        <p class="text-sm text-fg-muted">No {recordType} records returned for {domain.name}.</p>
+      </div>
+    {/if}
+  </DnsAnswers>
 </SEOToolPage>

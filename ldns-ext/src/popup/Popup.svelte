@@ -5,6 +5,7 @@
   import { Settings as SettingsIcon, Sun, Moon, Monitor } from 'lucide-svelte';
   import ExportMenu from './components/ExportMenu.svelte';
   import { recallSession, rememberSession } from '$lib/utils/storage';
+  import { webTabDomain } from '$lib/utils/url';
   import { feedbackUrl } from '$lib/utils/feedback';
   import SearchForm from './components/SearchForm.svelte';
   import TabNavigation from './components/TabNavigation.svelte';
@@ -46,18 +47,7 @@
   async function currentTabDomain(): Promise<string | null> {
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (
-        !tab?.url ||
-        tab.url.startsWith('chrome://') ||
-        tab.url.startsWith('about:') ||
-        tab.url.startsWith('edge://') ||
-        tab.url.startsWith('chrome-extension://') ||
-        tab.url.startsWith('moz-extension://')
-      ) {
-        return null;
-      }
-      const domain = new URL(tab.url).hostname;
-      return domain && domain.includes('.') ? domain : null;
+      return webTabDomain(tab?.url);
     } catch (e) {
       console.error('[LDNS] Could not read the active tab:', e);
       return null;
@@ -65,10 +55,9 @@
   }
 
   onMount(async () => {
-    await extensionState.init();
-
-    const tabDomain = await currentTabDomain();
-    const session = await recallSession(5 * 60_000);
+    const [tabDomain, session] = await Promise.all([
+      currentTabDomain(), recallSession(5 * 60_000), extensionState.init()
+    ]);
 
     // The tab you are looking at wins. The session is only restored when it
     // was saved on this same tab (so a manual lookup survives closing and
@@ -80,13 +69,11 @@
       target = session.domain;
     } else if (tabDomain) {
       target = tabDomain;
-    } else if (session?.domain) {
-      target = session.domain;
     }
 
     followedTabDomain = tabDomain;
     if (target) {
-      await extensionState.setDomain(target, true);
+      void extensionState.setDomain(target);
     }
 
     // The side panel stays mounted while you browse, so onMount alone would
@@ -94,12 +81,15 @@
     // tab, but only while the panel is still showing that tab's domain: if the
     // user has typed a different domain, leave their lookup alone.
     if (isSidePanel && chrome.tabs?.onActivated) {
+      let latest = 0;
       const syncToTab = async () => {
+        const request = ++latest;
         const next = await currentTabDomain();
-        if (!next || next === followedTabDomain) return;
-        const showingTab = !extensionState.domain || extensionState.domain === followedTabDomain;
+        if (request !== latest || !next || next === followedTabDomain) return;
+        const { domain, inputDomain } = extensionState;
+        const showingTab = inputDomain === domain && (!domain || domain === followedTabDomain);
         followedTabDomain = next;
-        if (showingTab) await extensionState.setDomain(next, true);
+        if (showingTab) void extensionState.setDomain(next);
       };
 
       chrome.tabs.onActivated.addListener(() => void syncToTab());

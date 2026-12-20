@@ -8,7 +8,7 @@ Pure-TypeScript shared core for the LDNS family of products.
 |---|---|
 | `dns-query` | DNS-over-HTTPS against Cloudflare / Google / DNS.SB |
 | `dns-propagation` | Multi-provider compare with per-provider latency |
-| `rdap-query` | RDAP via rdap.org bootstrap |
+| `rdap-query` | Direct HTTPS registry lookup via the IANA directory |
 | `email-query` | MX, SPF, DMARC, MTA-STS, BIMI lookup |
 | `parsers` | SPF / DMARC parsing + helpers |
 | `domain-parser` | psl-backed registrable-domain extraction |
@@ -18,7 +18,7 @@ Pure-TypeScript shared core for the LDNS family of products.
 | `tls-query` | TLS cert via crt.sh CT logs |
 | `ptr` | IPv4 + IPv6 reverse DNS, batched |
 | `asn-query` | IP→ASN via Team Cymru DoH |
-| `subdomain-query` | Subdomain discovery via crt.sh |
+| `subdomain-query` | Subdomain discovery via crt.sh and CertSpotter |
 | `dkim-query` | DKIM selector probing |
 
 ## Runtime requirements

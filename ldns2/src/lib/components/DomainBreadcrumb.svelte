@@ -1,6 +1,6 @@
 <script lang="ts">
     import { ChevronRight } from 'lucide-svelte';
-    import psl from 'psl';
+    import { parseDomain } from '@ldns/core/domain-parser';
 
     interface Props {
         domain: string;
@@ -8,38 +8,16 @@
 
     let { domain }: Props = $props();
 
-    // Parse the domain to get parts
-    function parseDomainParts(domainStr: string): string[] {
-        const parsed = psl.parse(domainStr);
-        if (!parsed || parsed.error) return [];
-
-        const parts: string[] = [];
-        
-        // Add root domain (sld + tld)
-        if (parsed.sld && parsed.tld) {
-            parts.push(`${parsed.sld}.${parsed.tld}`);
-        }
-
-        // Add subdomain parts if they exist
-        if (parsed.subdomain) {
-            // Split subdomain by dots and build incremental paths
-            const subdomainParts = parsed.subdomain.split('.');
-            let currentDomain = `${parsed.sld}.${parsed.tld}`;
-            
-            // Add each subdomain level
-            for (let i = subdomainParts.length - 1; i >= 0; i--) {
-                currentDomain = `${subdomainParts[i]}.${currentDomain}`;
-                parts.push(currentDomain);
+    const domainParts = $derived.by(() => {
+        const { rootDomain, subdomain } = parseDomain(domain);
+        const parts = [rootDomain];
+        if (subdomain) {
+            for (const label of subdomain.split('.').reverse()) {
+                parts.push(label + '.' + parts[parts.length - 1]);
             }
         }
-
-        // If domain is just the root (e.g., apple.com), don't show breadcrumb
-        // Only show breadcrumb for subdomains
         return parts;
-    }
-
-    // Use $derived for reactive computations in Svelte 5
-    const domainParts = $derived(parseDomainParts(domain));
+    });
     const showBreadcrumb = $derived(domainParts.length > 1);
 </script>
 
@@ -55,7 +33,7 @@
                         <a
                             href="/{part}"
                             class="text-fg-muted hover:text-primary-400 transition-colors text-sm"
-                            data-sveltekit-preload-data="off"
+                            data-sveltekit-preload-data="false"
                         >
                             {index === 0 ? part : part.split('.')[0]}
                         </a>

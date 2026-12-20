@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { checkCaaAgainstIssuer, parseCaaValue } from './caa-check';
+import { describe, it, expect, vi } from 'vitest';
+import { checkCaaAgainstIssuer, parseCaaValue, lookupCaaPolicy } from './caa-check';
 
 describe('parseCaaValue', () => {
   it('parses presentation format (Google DoH)', () => {
@@ -61,7 +61,7 @@ describe('checkCaaAgainstIssuer', () => {
       'C=US, O=Google Trust Services LLC, CN=GTS CA 1P5'
     );
     expect(r.verdict).toBe('covered');
-    expect(r.allowed).toEqual(['pki.goog', 'letsencrypt.org']);
+    expect(r.allowed).toEqual(['pki.goog']);
   });
 
   it('strips CAA parameters after a semicolon', () => {
@@ -100,5 +100,34 @@ describe('checkCaaAgainstIssuer', () => {
   it('ignores non-issue tags like iodef', () => {
     const r = checkCaaAgainstIssuer(['0 iodef "mailto:security@example.com"'], "O=Let's Encrypt");
     expect(r.verdict).toBe('no-caa');
+  });
+});
+
+describe('effective CAA', () => {
+  it('uses the nearest nonempty parent and does not perform any lookup when exact records exist', async () => {
+    const fetch = vi.fn().mockResolvedValue(Response.json({ Status: 0, Answer: [
+      { type: 257, data: '0 iodef "mailto:admin@example.com"', TTL: 100 }
+    ] }));
+    vi.stubGlobal('fetch', fetch);
+    try {
+      const policy = await lookupCaaPolicy('www.example.com', ['0 issue "pki.goog"'], 'google');
+      expect(policy.issuewild).toEqual(['pki.goog']);
+      expect(fetch).not.toHaveBeenCalled();
+      const inherited = await lookupCaaPolicy('www.example.com', [], 'google');
+      expect(inherited.owner).toBe('example.com');
+      expect(inherited.issue).toEqual([]);
+      expect(fetch).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('separates wildcard overrides and avoids matching partial CA names', () => {
+    const policy = ['0 issue "goog"', '0 issuewild "pki.goog"'];
+    expect(checkCaaAgainstIssuer(policy, 'Google Trust Services').verdict).toBe('not-covered');
+    expect(checkCaaAgainstIssuer(policy, 'Google Trust Services', true).verdict).toBe('covered');
+    expect(checkCaaAgainstIssuer(['0 issuewild ";"'], 'Example CA').verdict).toBe('no-caa');
+    expect(checkCaaAgainstIssuer(['0 issue ";"'], 'Example CA', true).verdict).toBe('forbids-all');
+    expect(checkCaaAgainstIssuer(['128 test "example"'], 'Example CA').verdict).toBe('unknown-issuer');
   });
 });

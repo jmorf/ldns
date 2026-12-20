@@ -1,5 +1,7 @@
 <script lang="ts">
   import { extensionState } from '$lib/state/extension-state.svelte';
+  import RpkiCheck from './RpkiCheck.svelte';
+  import { specialIpLabel } from '@ldns/core/ip';
   import LoadingState from './LoadingState.svelte';
   import ErrorState from './ErrorState.svelte';
   import EmptyState from './EmptyState.svelte';
@@ -10,15 +12,15 @@
   import {
     auditSecurityHeaders,
     detectAltSvc,
-    probeExists,
+    probeStatus,
     checkHstsPreload
   } from '@ldns/core/security-checks';
   import { cn } from '$lib/utils/cn';
   import { toneText, toneBadge, levelTone } from '$lib/utils/status';
 
   // Side-channel probes (don't block the rest of the tab)
-  let securityTxt = $state<boolean | null>(null);
-  let robotsTxt = $state<boolean | null>(null);
+  let securityTxt = $state<number | null | undefined>();
+  let robotsTxt = $state<number | null | undefined>();
   let hstsStatus = $state<string | null>(null);
 
   $effect(() => {
@@ -32,17 +34,22 @@
       }
     })();
     if (!origin) return;
-    const domain = extensionState.rootDomain || extensionState.domain;
-    securityTxt = null;
-    robotsTxt = null;
+    const domain = extensionState.domain;
+    securityTxt = undefined;
+    robotsTxt = undefined;
     hstsStatus = null;
-    // Guard against stale probes: a slow response for the previous domain
-    // (up to 6s) must not overwrite the verdicts for the current one.
-    const forDomain = extensionState.domain;
-    const current = () => extensionState.domain === forDomain;
-    probeExists(`${origin}/.well-known/security.txt`).then((v) => { if (current()) securityTxt = v; });
-    probeExists(`${origin}/robots.txt`).then((v) => { if (current()) robotsTxt = v; });
-    if (domain) checkHstsPreload(domain).then((v) => { if (current()) hstsStatus = v; });
+    const controller = new AbortController();
+    const { signal } = controller;
+    probeStatus(`${origin}/.well-known/security.txt`, signal).then((v) => {
+      if (!signal.aborted) securityTxt = v;
+    });
+    probeStatus(`${origin}/robots.txt`, signal).then((v) => {
+      if (!signal.aborted) robotsTxt = v;
+    });
+    if (domain) checkHstsPreload(domain, signal).then((v) => {
+      if (!signal.aborted) hstsStatus = v;
+    });
+    return () => controller.abort();
   });
 
 </script>
@@ -63,13 +70,13 @@
         checked={extensionState.useHttpForServer}
         onchange={() => {
           extensionState.useHttpForServer = !extensionState.useHttpForServer;
-          if (extensionState.domain) extensionState.queryServer();
+          if (extensionState.domain) extensionState.loadTab('server', true);
         }}
         class="w-3.5 h-3.5 rounded border-line bg-surface-2 text-primary-500 focus:ring-primary-500/30"
       />
       <span class="text-[11px] text-fg-muted">Start from HTTP</span>
     </label>
-    <RefreshButton onClick={() => extensionState.queryServer()} loading={extensionState.serverState.loading} />
+    <RefreshButton onClick={() => extensionState.loadTab('server', true)} loading={extensionState.serverState.loading} />
   </div>
 
   {#if extensionState.serverState.loading}
@@ -78,23 +85,24 @@
     <ErrorState
       message={extensionState.serverState.error}
       service="the target server"
-      onRetry={() => extensionState.queryServer()}
+      onRetry={() => extensionState.loadTab('server', true)}
     />
   {:else if extensionState.serverState.hasData && extensionState.serverState.data?.info}
-    {@const info = extensionState.serverState.data.info}
-    {@const redirects = extensionState.serverState.data.redirects}
-    {@const dnsData = extensionState.dnsState.data}
-    {@const ipv4 = dnsData?.A?.map((r) => r.data) || []}
-    {@const ipv6 = dnsData?.AAAA?.map((r) => r.data) || []}
-    {@const techs = detectTechnologies(info.headers)}
-    {@const headerAudit = auditSecurityHeaders(info.headers)}
-    {@const altSvc = detectAltSvc(info.headers)}
+    {const info = $derived(extensionState.serverState.data.info)}
+    {const redirects = $derived(extensionState.serverState.data.redirects)}
+    {const opaque = $derived(redirects?.hops.some(hop => hop.status === 0))}
+    {const dnsData = $derived(extensionState.dnsState.data)}
+    {const ipv4 = $derived(dnsData?.A?.map((r) => r.data) || [])}
+    {const ipv6 = $derived(dnsData?.AAAA?.map((r) => r.data) || [])}
+    {const techs = $derived(detectTechnologies(info.headers))}
+    {const headerAudit = $derived(auditSecurityHeaders(info.headers))}
+    {const altSvc = $derived(detectAltSvc(info.headers))}
 
     <!-- Hero stat: response time + status -->
     <div class="card fade-in-up">
       <div class="flex items-end justify-between">
         <div>
-          <p class="text-[10px] text-fg-subtle uppercase tracking-wide">Response time</p>
+          <p class="text-[10px] text-fg-subtle uppercase tracking-wide">{opaque ? 'Response time including redirects' : 'Final response time'}</p>
           <p class={cn('text-2xl font-semibold tnum mt-0.5', toneText[getResponseTimeColor(info.responseTime)])}>
             {formatResponseTime(info.responseTime)}
           </p>
@@ -104,10 +112,13 @@
         </span>
       </div>
       <p class="text-[10px] text-fg-subtle mt-2 truncate font-mono" title={info.url}>{info.url}</p>
+      {#if info.observedAt}
+        <p class="text-[10px] text-fg-muted mt-1">Checked {new Date(info.observedAt).toLocaleString()}</p>
+      {/if}
     </div>
 
     <!-- Tech stack -->
-    {#if techs.length > 0}
+    {#if techs.length > 0 || altSvc.http3}
       <div class="flex flex-wrap gap-1.5">
         {#each techs as tech}
           <span
@@ -129,7 +140,7 @@
         {/each}
         {#if altSvc.http3}
           <span class="px-2 py-0.5 text-[10px] font-medium rounded-full border bg-ok-500/10 text-ok-400 border-ok-500/30" title={altSvc.raw ?? undefined}>
-            HTTP/3
+            HTTP/3 advertised
           </span>
         {/if}
       </div>
@@ -158,16 +169,13 @@
 
     <!-- security.txt + robots.txt indicators -->
     <div class="flex items-center gap-2 text-[10px]">
-      {#if securityTxt !== null}
-        <span class={cn('px-1.5 py-0.5 rounded border', securityTxt ? 'bg-ok-500/10 text-ok-400 border-ok-500/30' : 'bg-surface-2 text-fg-subtle border-line')}>
-          security.txt {securityTxt ? '✓' : '×'}
-        </span>
-      {/if}
-      {#if robotsTxt !== null}
-        <span class={cn('px-1.5 py-0.5 rounded border', robotsTxt ? 'bg-ok-500/10 text-ok-400 border-ok-500/30' : 'bg-surface-2 text-fg-subtle border-line')}>
-          robots.txt {robotsTxt ? '✓' : '×'}
-        </span>
-      {/if}
+      {#each [['security.txt', securityTxt], ['robots.txt', robotsTxt]] as [name, status]}
+        {#if status !== undefined}
+          <span class="px-1.5 py-0.5 rounded border bg-surface-2 text-fg-muted border-line">
+            {name} · {status ? 'HTTP ' + status : 'Status unavailable'}
+          </span>
+        {/if}
+      {/each}
     </div>
 
     <!-- Redirect Chain -->
@@ -176,7 +184,11 @@
         <span>Redirect Chain</span>
         {#if redirects && redirects.redirectCount > 0}
           <span class="text-[10px] text-warn-400 normal-case font-normal tracking-normal">
-            {redirects.redirectCount} redirect{redirects.redirectCount > 1 ? 's' : ''} · {formatResponseTime(redirects.totalTime)}
+            {#if opaque}
+              Redirected · intermediate hops hidden
+            {:else}
+              {redirects.redirectCount} redirect{redirects.redirectCount > 1 ? 's' : ''} · {formatResponseTime(redirects.totalTime)}
+            {/if}
           </span>
         {:else}
           <span class="text-[10px] text-ok-400 normal-case font-normal tracking-normal">Direct</span>
@@ -197,7 +209,7 @@
                 </div>
                 <div class="flex-1 min-w-0">
                   <div class="flex items-center gap-2">
-                    <span class={cn('text-xs font-mono tnum', toneText[getStatusColor(hop.status)])}>{hop.status}</span>
+                    <span class={cn('text-xs font-mono tnum', toneText[getStatusColor(hop.status)])}>{hop.status || hop.statusText}</span>
                     <span class="text-[10px] text-fg-subtle tnum">{formatResponseTime(hop.responseTime)}</span>
                   </div>
                   <p class="text-xs text-fg-muted truncate" title={hop.url}>{hop.url}</p>
@@ -229,22 +241,32 @@
 
     <!-- IP Addresses -->
     {#if ipv4.length > 0 || ipv6.length > 0}
-      {@const geo = extensionState.geoState.data}
+      {const geo = $derived(extensionState.geoState.data)}
       <div class="card">
         <h3 class="section-title mb-2">IP Addresses</h3>
         <div class="space-y-1.5">
-          {#each ipv4 as ip}
-            {@render kv('IPv4', ip)}
+          {#each [...new Set([...ipv4, ...ipv6])] as ip (ip)}
+            {const asInfo = $derived(extensionState.asnState.data?.[ip])}
+            {const special = $derived(specialIpLabel(ip))}
+            {@render kv(ip.includes(':') ? 'IPv6' : 'IPv4', ip, 'truncate max-w-[280px]')}
+            {#if special}
+              <p class="text-[11px] text-fg-muted">{special}</p>
+            {:else if asInfo?.asn}
+              {#each asInfo.origins ?? [asInfo.asn] as asn}
+                <p class="text-[11px] text-fg-muted">AS{asn}{#if asn === asInfo.asn && asInfo.asName} · {asInfo.asName}{/if}</p>
+                {#if asInfo.prefix}
+                  {#key asn + asInfo.prefix}<RpkiCheck {asn} prefix={asInfo.prefix} />{/key}
+                {/if}
+              {/each}
+            {/if}
           {/each}
-          {#each ipv6 as ip}
-            {@render kv('IPv6', ip, 'truncate max-w-[280px]')}
-          {/each}
+          {#if extensionState.geoState.error}<p class="text-[11px] text-fg-muted">{extensionState.geoState.error}</p>{/if}
           <!-- Location of the primary address (best-effort; CDN/anycast IPs
                report the nearest edge, not the origin) -->
           {#if geo}
             {#if geo.city || geo.country}
               {@render kv(
-                'Location',
+                'Approx. location',
                 [geo.city, geo.region, geo.countryCode ?? geo.country]
                   .filter(Boolean)
                   .join(', '),
@@ -308,7 +330,7 @@
     <!-- All headers -->
     <details class="card-bare">
       <summary class="p-3 cursor-pointer section-title hover:text-fg list-none">
-        All Headers ({Object.keys(info.headers).length})
+        Visible headers ({Object.keys(info.headers).length})
       </summary>
       <div class="px-3 pb-3 space-y-1 max-h-48 overflow-y-auto">
         {#each Object.entries(info.headers).sort((a, b) => a[0].localeCompare(b[0])) as [key, value]}

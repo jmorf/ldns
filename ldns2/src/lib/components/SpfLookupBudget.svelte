@@ -1,15 +1,18 @@
 <script lang="ts">
   import { evaluateSpf, type SpfEvaluation } from '@ldns/core/spf-eval';
+  import type { DnsEndpoint } from '@ldns/core/types';
 
   interface Props {
     domain: string;
     /** Skip the walk entirely when the domain has no SPF record. */
-    hasSpf?: boolean;
+    record?: string;
+    endpoint: DnsEndpoint;
   }
 
-  let { domain, hasSpf = true }: Props = $props();
+  let { domain, record, endpoint }: Props = $props();
 
   let evaluation = $state<SpfEvaluation | null>(null);
+  let failed = $state(false);
   let loading = $state(false);
 
   // Walking the include tree costs one DNS query per include, so only do it
@@ -17,25 +20,26 @@
   // previous domain landing after the user moved on.
   $effect(() => {
     const d = domain;
-    if (!d || !hasSpf) {
+    if (!d || !record) {
       evaluation = null;
       return;
     }
+    failed = false;
     loading = true;
     evaluation = null;
-    let cancelled = false;
-    evaluateSpf(d)
+    const controller = new AbortController();
+    evaluateSpf(d, endpoint, controller.signal, record)
       .then((r) => {
-        if (!cancelled) evaluation = r;
+        if (!controller.signal.aborted) evaluation = r;
       })
       .catch(() => {
-        if (!cancelled) evaluation = null;
+        if (!controller.signal.aborted) failed = true;
       })
       .finally(() => {
-        if (!cancelled) loading = false;
+        if (!controller.signal.aborted) loading = false;
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   });
 
@@ -43,7 +47,7 @@
     evaluation ? Math.min(100, (evaluation.lookups / evaluation.limit) * 100) : 0
   );
   const tone = $derived(
-    !evaluation ? 'ok' : evaluation.exceeded ? 'bad' : evaluation.lookups >= 8 ? 'warn' : 'ok'
+    !evaluation ? 'ok' : evaluation.exceeded ? 'bad' : evaluation.incomplete || evaluation.lookups >= 8 ? 'warn' : 'ok'
   );
   const barClass = $derived(
     tone === 'bad' ? 'bg-bad-500' : tone === 'warn' ? 'bg-warn-500' : 'bg-ok-500'
@@ -53,14 +57,16 @@
   );
 </script>
 
-{#if hasSpf}
+{#if record}
   <div class="bg-surface-2 border border-line rounded-xl p-4">
     <div class="flex items-center justify-between mb-2">
-      <h3 class="text-sm font-medium text-fg">DNS lookup budget</h3>
+      <h3 class="text-sm font-medium text-fg">Estimated maximum DNS lookups</h3>
       {#if evaluation}
         <span class="text-sm font-mono tnum font-semibold {textClass}">
           {evaluation.lookups} / {evaluation.limit}
         </span>
+      {:else if failed}
+        <span class="text-xs text-warn-400">Estimate unavailable</span>
       {:else if loading}
         <span class="text-xs text-fg-subtle">checking…</span>
       {/if}
@@ -74,10 +80,9 @@
       <p class="text-xs text-fg-muted mt-2 leading-relaxed">
         {#if evaluation.exceeded}
           <span class="text-bad-400 font-medium">Over the limit.</span>
-          SPF evaluation is capped at {evaluation.limit} DNS lookups by RFC 7208. Receivers
-          return <span class="font-mono">permerror</span> and SPF fails, even though the record
-          itself looks valid. Reduce nested <span class="font-mono">include:</span> chains or
-          flatten them to IP ranges.
+          A path using more than {evaluation.limit} DNS terms returns permerror. Earlier matches can stop the check.
+        {:else if evaluation.incomplete}
+          <span class="text-warn-400">Incomplete estimate. Some SPF branches could not be evaluated.</span>
         {:else if evaluation.lookups >= 8}
           <span class="text-warn-400 font-medium">Close to the limit.</span>
           RFC 7208 allows {evaluation.limit}. Adding one more provider could push this over and
@@ -87,10 +92,9 @@
         {/if}
       </p>
 
-      {#if evaluation.voidExceeded}
+      {#if evaluation.voidLookups}
         <p class="text-xs text-warn-400 mt-1 leading-relaxed">
-          {evaluation.voidLookups} void lookups (limit {evaluation.voidLimit}): some includes
-          resolve to nothing, usually a provider you no longer use.
+          Missing SPF records at {evaluation.voidLookups} include or redirect targets.
         </p>
       {/if}
       {#if evaluation.loops.length > 0}
@@ -116,6 +120,7 @@
                       <li>
                         <span class="text-fg-muted">{child.term}</span>
                         {#if child.void}<span class="text-warn-400 ml-2">(no record)</span>{/if}
+                        {#if child.note}<span class="text-warn-400 ml-2">({child.note})</span>{/if}
                         {#if child.children.length > 0}
                           <span class="text-fg-subtle ml-2">+{child.children.length} nested</span>
                         {/if}

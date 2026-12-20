@@ -1,6 +1,18 @@
 import type { SPFAnalysis, DMARCAnalysis } from './types';
 import { SPF_PROVIDER_MAP } from './constants';
 
+/** Use the same reachable SPF terms for policy display and the DNS estimate. */
+export function spfTerms(raw: string): string[] {
+  const terms = raw.trim().split(/\s+/);
+  const end = terms.findIndex(term => /^[+?~-]?all$/i.test(term));
+  if (end < 0) return terms;
+  return terms.slice(0, end + 1).filter(term => !/^redirect=/i.test(term));
+}
+
+export function isSpfRecord(raw: string) {
+  return /^v=spf1(?:\s|$)/i.test(raw.trim());
+}
+
 /**
  * Parse SPF record for detailed analysis
  */
@@ -9,10 +21,10 @@ export function parseSPFRecord(spfRecord: string): SPFAnalysis {
   const normalizedSPF = spfRecord.replace(/^"(.+)"$/, '$1');
 
   const mechanisms: string[] = [];
-  const modifiers: Record<string, string> = {};
+  const modifiers: Record<string, string> = Object.create(null);
   let policy = 'neutral';
 
-  const parts = normalizedSPF.split(/\s+/);
+  const parts = spfTerms(normalizedSPF.toLowerCase());
 
   for (const part of parts) {
     if (part === 'v=spf1') continue;
@@ -48,6 +60,8 @@ export function parseSPFRecord(spfRecord: string): SPFAnalysis {
     }
   }
 
+  if (modifiers.redirect) policy = 'redirect';
+
   // Analyze includes for common providers
   const includes = mechanisms.filter(m => m.includes('include:'));
   const providers: string[] = [];
@@ -56,7 +70,7 @@ export function parseSPFRecord(spfRecord: string): SPFAnalysis {
     const domain = inc.split(':')[1];
 
     // Check for exact match
-    if (SPF_PROVIDER_MAP[domain]) {
+    if (Object.hasOwn(SPF_PROVIDER_MAP, domain)) {
       const provider = SPF_PROVIDER_MAP[domain];
       if (!providers.includes(provider)) {
         providers.push(provider);
@@ -71,7 +85,7 @@ export function parseSPFRecord(spfRecord: string): SPFAnalysis {
       // Handle numbered subdomains like spf1.example.com
       else if (domain && (domain.match(/spf\d*\./) || domain.match(/_spf\d*\./))) {
         const baseDomain = domain.replace(/spf\d*\./, 'spf.').replace(/_spf\d*\./, '_spf.');
-        if (SPF_PROVIDER_MAP[baseDomain]) {
+        if (Object.hasOwn(SPF_PROVIDER_MAP, baseDomain)) {
           const provider = SPF_PROVIDER_MAP[baseDomain];
           if (!providers.includes(provider)) {
             providers.push(provider);
@@ -98,7 +112,8 @@ export function parseDMARCRecord(dmarcRecord: string): DMARCAnalysis {
   // Remove quotes and normalize
   const normalizedDMARC = dmarcRecord.replace(/^"(.+)"$/, '$1');
 
-  const tags: Record<string, string> = {};
+  const tags: Record<string, string> = Object.create(null);
+  const issues: string[] = [];
   const parts = normalizedDMARC.split(/;\s*/);
 
   for (const part of parts) {
@@ -109,16 +124,24 @@ export function parseDMARCRecord(dmarcRecord: string): DMARCAnalysis {
     if (eq <= 0) continue;
     const key = part.slice(0, eq).trim().toLowerCase();
     const value = part.slice(eq + 1).trim();
-    if (key && value) {
-      tags[key] = value;
-    }
+    if (key in tags) issues.push(`Duplicate ${key} tag`);
+    else if (key) tags[key] = value;
   }
 
   // Extract key information
-  const policy = (tags['p'] || 'none').toLowerCase();
-  const subdomainPolicy = (tags['sp'] || policy).toLowerCase();
-  const parsedPct = parseInt(tags['pct'] ?? '100', 10);
-  const percentage = Number.isFinite(parsedPct) ? parsedPct : 100;
+  for (const name of ['p', 'sp', 'np']) {
+    if ((name === 'p' || name in tags) && !/^(reject|quarantine|none)$/i.test(tags[name] ?? '')) {
+      issues.push(`Missing or invalid ${name} policy`);
+    }
+  }
+  if ('t' in tags && !/^[yn]$/i.test(tags.t)) issues.push('Invalid testing flag');
+  for (const tag of ['aspf', 'adkim']) {
+    if (tag in tags && !/^[rs]$/i.test(tags[tag])) issues.push(`Invalid ${tag} alignment`);
+  }
+  const policy = (tags.p || 'unknown').toLowerCase();
+  const subdomainPolicy = (tags.sp || policy).toLowerCase();
+  const testing = tags.t?.toLowerCase() === 'y';
+  const percentage = /^(?:[0-9]{1,2}|100)$/.test(tags.pct ?? '') ? Number(tags.pct) : undefined;
   const alignment = {
     dkim: tags['adkim'] || 'r', // r=relaxed, s=strict
     spf: tags['aspf'] || 'r'
@@ -132,13 +155,15 @@ export function parseDMARCRecord(dmarcRecord: string): DMARCAnalysis {
 
   // Determine strictness level
   let strictness = 'low';
-  if (policy === 'reject') strictness = 'high';
-  else if (policy === 'quarantine') strictness = 'medium';
+  if (!issues.length && policy === 'reject') strictness = testing ? 'medium' : 'high';
+  else if (!issues.length && policy === 'quarantine' && !testing) strictness = 'medium';
 
   return {
     policy,
     subdomainPolicy,
     percentage,
+    testing,
+    issues,
     alignment,
     reportingAddresses,
     strictness,
@@ -153,13 +178,15 @@ export function parseDMARCRecord(dmarcRecord: string): DMARCAnalysis {
 export function getSPFPolicyDescription(policy: string): string {
   switch (policy) {
     case 'fail':
-      return 'Reject emails from unauthorized senders';
+      return 'Unmatched senders fail SPF. Rejection depends on the receiver.';
     case 'softfail':
-      return 'Mark emails from unauthorized senders as suspicious';
+      return 'Unmatched senders are suspicious under SPF.';
     case 'neutral':
       return 'No assertion about unauthorized senders';
     case 'pass':
-      return 'Allow all senders (not recommended)';
+      return 'Allow all remaining senders';
+    case 'redirect':
+      return 'Use the referenced policy if no mechanism matches';
     default:
       return 'Unknown policy';
   }
@@ -171,9 +198,9 @@ export function getSPFPolicyDescription(policy: string): string {
 export function getDMARCPolicyDescription(policy: string): string {
   switch (policy) {
     case 'reject':
-      return 'Reject emails that fail authentication';
+      return 'Reject requested for messages that fail DMARC';
     case 'quarantine':
-      return 'Quarantine emails that fail authentication';
+      return 'Quarantine requested for messages that fail DMARC';
     case 'none':
       return 'Monitor only - no action on failures';
     default:
@@ -199,4 +226,13 @@ export function getPolicyColor(policy: string): 'green' | 'yellow' | 'red' | 'gr
     default:
       return 'gray';
   }
+}
+
+/** RFC 9989 testing asks receivers for one level below the published policy. */
+export function dmarcRequest(analysis: DMARCAnalysis, inherited: boolean, nonexistent = false) {
+  if (analysis.issues.length) return 'unknown';
+  const subdomain = nonexistent && analysis.tags.np ? analysis.tags.np.toLowerCase() : analysis.subdomainPolicy;
+  const policy = inherited ? subdomain : analysis.policy;
+  if (!analysis.testing) return policy;
+  return policy === 'reject' ? 'quarantine' : 'none';
 }

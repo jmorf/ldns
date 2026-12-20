@@ -1,27 +1,17 @@
 import type { ParsedRdapData, RdapResponse, RdapEvent, RdapEntity, VCardProperty } from './types';
-import { getRootDomain, toAsciiDomain } from './domain-parser';
-import { fetchWithTimeout } from './fetch-utils';
+import { registrationDomain } from './domain-parser';
+import { fetchJson } from './fetch-utils';
 import { getRdapBaseUrl } from './rdap-bootstrap';
 import { UpstreamError } from './upstream-errors';
 
-/**
- * Registries answer direct RDAP queries in well under a second (measured:
- * rdap.verisign.com and rdap.registro.br both ~0.6s). The old 30s ceiling
- * existed only to outlast rdap.org's bootstrap stalls; querying registries
- * directly makes 15s comfortably generous again.
- */
 const RDAP_TIMEOUT_MS = 15_000;
 
-/**
- * Look up RDAP information for a domain
- * @param domain The domain to query
- * @param signal Optional AbortSignal so callers can cancel in-flight queries
- * @returns Parsed RDAP data or null on failure
- */
+export class NoRdapService extends Error {}
+
 export async function queryRdap(domain: string, signal?: AbortSignal): Promise<ParsedRdapData> {
   // Get the registrable domain (root domain without subdomain), punycoded,
   // RDAP servers expect the ASCII form of IDN domains.
-  const rootDomain = toAsciiDomain(getRootDomain(domain) || domain);
+  const rootDomain = registrationDomain(domain);
 
   // Resolve the registry's own RDAP server from IANA's bootstrap file and
   // query it directly. No rdap.org proxy hop: it added nothing but latency
@@ -29,12 +19,10 @@ export async function queryRdap(domain: string, signal?: AbortSignal): Promise<P
   const baseUrl = await getRdapBaseUrl(rootDomain, signal);
   if (!baseUrl) {
     const tld = rootDomain.split('.').pop();
-    throw new Error(
-      `The .${tld} registry does not provide RDAP, so registration data is not available for this domain. A few country registries (like .de) only offer their own WHOIS.`
-    );
+    throw new NoRdapService(`The .${tld} registry does not provide RDAP through the IANA HTTPS directory.`);
   }
 
-  const response = await fetchWithTimeout(`${baseUrl}domain/${rootDomain}`, {
+  const { response, data } = await fetchJson<RdapResponse>(`${baseUrl}domain/${rootDomain}`, {
     headers: {
       'Accept': 'application/rdap+json'
     },
@@ -42,7 +30,7 @@ export async function queryRdap(domain: string, signal?: AbortSignal): Promise<P
     signal
   }, RDAP_TIMEOUT_MS);
 
-  if (!response.ok) {
+  if (!response.ok || !data) {
     if (response.status === 404) {
       throw new Error('Domain not found. It may be unregistered, or the registry may not publish RDAP data for it.');
     }
@@ -51,8 +39,6 @@ export async function queryRdap(domain: string, signal?: AbortSignal): Promise<P
       service: 'the domain registry'
     });
   }
-
-  const data = await response.json() as RdapResponse;
 
   // Extract registrar from entities
   const registrarEntity = (data.entities || []).find((entity: RdapEntity) =>
@@ -72,7 +58,7 @@ export async function queryRdap(domain: string, signal?: AbortSignal): Promise<P
 
   // Parse and format RDAP data
   const parsedData: ParsedRdapData = {
-    domainName: data.ldhName || data.handle || rootDomain,
+    domainName: data.ldhName || rootDomain,
     status: data.status || [],
     events: parseRdapEvents(data.events || []),
     entities: parseRdapEntities(data.entities || []),
@@ -82,7 +68,7 @@ export async function queryRdap(domain: string, signal?: AbortSignal): Promise<P
     expires: findEventDate(data.events || [], 'expiration'),
     registrar: registrarName,
     rdapServer: response.url,
-    dnssecEnabled: data.secureDNS?.delegationSigned === true,
+    dnssecEnabled: data.secureDNS?.delegationSigned ?? null,
     dnssecData: data.secureDNS
   };
 
@@ -164,4 +150,30 @@ export function formatRdapDate(dateString: string): string {
     month: 'short',
     day: 'numeric'
   });
+}
+
+export function delegationLabel(signed: boolean | null) {
+  return signed == null ? 'Not reported' : signed ? 'DS published' : 'No DS reported';
+}
+
+/** Interpret both RDAP status names and legacy EPP codes. Keep unknown codes visible. */
+export function registrationStatus(value: string): string {
+  const code = value.toLowerCase().replace(/[\s-]/g, '');
+  const action = /^(client|server)(delete|renew|transfer|update)prohibited$/.exec(code);
+  if (action) {
+    const authority = action[1] === 'client' ? 'Registrar' : 'Registry';
+    const names: Record<string, string> = { delete: 'deletion', renew: 'renewal', transfer: 'transfer', update: 'updates' };
+    return `${authority} blocks ${names[action[2]]}`;
+  }
+  const statuses: Record<string, string> = {
+    active: 'Active', ok: 'Active', inactive: 'No nameservers delegated',
+    clienthold: 'Registrar suspended DNS', serverhold: 'Registry suspended DNS',
+    redemptionperiod: 'Restoration may be possible. Contact the registrar promptly.',
+    pendingdelete: 'Deletion pending', pendingtransfer: 'Transfer pending',
+    pendingrenew: 'Renewal pending', pendingrestore: 'Restoration pending',
+    pendingcreate: 'Creation pending', pendingupdate: 'Update pending',
+    autorenewperiod: 'Auto-renewal grace period', addperiod: 'Registration grace period',
+    renewperiod: 'Renewal grace period', transferperiod: 'Transfer grace period'
+  };
+  return Object.hasOwn(statuses, code) ? statuses[code] : value;
 }

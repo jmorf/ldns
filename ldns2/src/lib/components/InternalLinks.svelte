@@ -1,5 +1,6 @@
 <script lang="ts">
-    import { PAGE_LABELS, EXISTING_PAGES } from '$lib/utils/seoContent';
+    import { PAGE_LABELS, EXISTING_PAGES } from '#lib/utils/toolLinks.ts';
+    import { getDomain } from '#lib/state.svelte.ts';
     import { ArrowRight } from 'lucide-svelte';
 
     interface Props {
@@ -10,6 +11,7 @@
 
     let { domain, currentSlug, relatedSlugs }: Props = $props();
 
+    const { queryConfig } = getDomain();
     const links = $derived(
         relatedSlugs
             .filter((slug) => slug !== currentSlug)
@@ -42,7 +44,7 @@
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
         {#each links as link}
             <a
-                href={link.href}
+                href={link.href + queryConfig.search}
                 class="group flex items-center gap-3 p-3 bg-surface-2 border border-line rounded-lg hover:border-primary-500 hover:bg-surface-3 transition-colors"
             >
                 <div class="flex-1 min-w-0">
@@ -56,7 +58,7 @@
         {/each}
         {#each existingLinks as link}
             <a
-                href={link.href}
+                href={link.href + queryConfig.search}
                 class="group flex items-center gap-3 p-3 bg-surface-2 border border-line rounded-lg hover:border-primary-500 hover:bg-surface-3 transition-colors"
             >
                 <div class="flex-1 min-w-0">

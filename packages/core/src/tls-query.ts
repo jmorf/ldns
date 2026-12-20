@@ -1,22 +1,4 @@
-/**
- * Free TLS certificate inspection via the public crt.sh API.
- *
- * crt.sh is a Comodo-operated public Certificate Transparency log search.
- * Responses are JSON when `?output=json`. Each row is a distinct logged
- * certificate. We pick the most recent by `not_before` and surface its
- * issuer / validity / SAN list / signature algorithm.
- *
- * Limitations vs an actual TLS handshake:
- *   - cipher suite, protocol version, key size, and OCSP-stapling are NOT
- *     observable from CT logs alone.
- *   - the cert returned is "the most recent issued for this domain", which is
- *     usually the live one but in rare cases a renewal might be logged before
- *     it's deployed.
- *
- * We accept those tradeoffs in exchange for a free, unlimited-use, privacy-
- * respecting endpoint.
- */
-
+/** Latest matching CT entry by validity start. This is independent of the live endpoint. */
 export interface TlsCertificate {
   id: string;
   issuer: string;
@@ -31,7 +13,7 @@ export interface TlsCertificate {
   ctLogUrl: string;
 }
 
-import { fetchWithTimeout } from './fetch-utils';
+import { CT_MAX_BYTES, fetchJson } from './fetch-utils';
 
 interface CrtShRow {
   issuer_ca_id: number;
@@ -45,35 +27,44 @@ interface CrtShRow {
   serial_number?: string;
 }
 
-function daysBetween(a: Date, b: Date): number {
-  return Math.floor((a.getTime() - b.getTime()) / (1000 * 60 * 60 * 24));
+// crt.sh returns UTC timestamps, sometimes without a zone suffix.
+function parseTime(value: string) {
+  return Date.parse(/^\d{4}-\d\d-\d\dT[\d:.]+$/.test(value) ? value + 'Z' : value);
+}
+
+export function certificateDays({ notBefore, notAfter }: Pick<TlsCertificate, 'notBefore' | 'notAfter'>) {
+  const now = Date.now();
+  return {
+    daysUntilExpiry: Math.floor((parseTime(notAfter) - now) / 86_400_000),
+    daysSinceIssued: Math.floor((now - parseTime(notBefore)) / 86_400_000)
+  };
 }
 
 export async function fetchTlsCertificate(domain: string, signal?: AbortSignal): Promise<TlsCertificate | null> {
   const url = `https://crt.sh/?q=${encodeURIComponent(domain)}&output=json&exclude=expired&deduplicate=Y`;
-  const res = await fetchWithTimeout(url, { signal, headers: { Accept: 'application/json' } }, 12_000);
+  const { response: res, data: rows } = await fetchJson(
+    url, { signal, headers: { Accept: 'application/json' } }, 12_000, CT_MAX_BYTES
+  );
   if (!res.ok) {
     if (res.status === 503) throw new Error('crt.sh is overloaded; try again');
     throw new Error(`crt.sh returned ${res.status}`);
   }
-  let rows: unknown;
-  try {
-    rows = await res.json();
-  } catch {
-    return null;
-  }
-  if (!Array.isArray(rows) || rows.length === 0) return null;
+  if (!Array.isArray(rows)) throw new Error('crt.sh returned invalid certificate data');
+  if (!rows.length) return null;
 
-  // Most recent by not_before. crt.sh typically returns descending-ish but not guaranteed.
-  const certRows = rows as CrtShRow[];
-  certRows.sort((a, b) => new Date(b.not_before).getTime() - new Date(a.not_before).getTime());
-  const top = certRows[0];
+  // Compare each timestamp once. Keep the first row on a tie.
+  let top: CrtShRow | undefined;
+  let latest = -Infinity;
+  for (const row of rows as CrtShRow[]) {
+    const time = parseTime(row.not_before);
+    if (time > latest && parseTime(row.not_after) > time) {
+      top = row;
+      latest = time;
+    }
+  }
+  if (!top) throw new Error('crt.sh returned invalid certificate dates');
 
   const san = (top.name_value || '').split('\n').map((s) => s.trim()).filter(Boolean);
-  const now = new Date();
-  const notAfter = new Date(top.not_after);
-  const notBefore = new Date(top.not_before);
-
   return {
     id: String(top.id),
     issuer: top.issuer_name,
@@ -81,8 +72,7 @@ export async function fetchTlsCertificate(domain: string, signal?: AbortSignal):
     san,
     notBefore: top.not_before,
     notAfter: top.not_after,
-    daysUntilExpiry: daysBetween(notAfter, now),
-    daysSinceIssued: daysBetween(now, notBefore),
+    ...certificateDays({ notBefore: top.not_before, notAfter: top.not_after }),
     serialNumber: top.serial_number,
     source: 'crt.sh',
     ctLogUrl: `https://crt.sh/?id=${top.id}`

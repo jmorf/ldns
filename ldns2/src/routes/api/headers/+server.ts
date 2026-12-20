@@ -1,18 +1,13 @@
-import { error } from '@sveltejs/kit';
-import { createHandler } from '$lib/server/handler';
-import { ensurePublicHost, assertRedirectTarget } from '$lib/server/ssrf';
+import { createHandler } from '#lib/server/handler.ts';
+import { publicTarget } from '#lib/server/ssrf.ts';
 import { fetchServerInfo } from '@ldns/core/server-info';
 
 const handler = createHandler({
   endpoint: 'headers',
-  cache: 'public, max-age=300, s-maxage=86400, stale-while-revalidate=604800',
-  async run({ url }) {
-    const domain = url.searchParams.get('domain');
-    if (!domain) throw error(400, 'Missing domain parameter');
-    const guard = await ensurePublicHost(domain);
-    if (!guard.ok) throw error(400, guard.reason);
+  async run({ url, request }) {
+    const { domain, guard, signal } = await publicTarget(url, request.signal);
 
-    const info = await fetchServerInfo(domain, false, assertRedirectTarget);
+    const info = await fetchServerInfo(domain, false, guard, signal);
     return {
       ok: true as const,
       domain,
@@ -20,7 +15,8 @@ const handler = createHandler({
       status: info.status,
       headers: info.headers
     };
-  }
+  },
+  cacheIf: result => result.status !== 429 && result.status < 500
 });
 
 export const GET = handler.GET;

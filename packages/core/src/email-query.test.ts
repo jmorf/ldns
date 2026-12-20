@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { queryEmailRecords } from './email-query';
+import { emailSummary, mxStatus, queryDmarc, queryEmailRecords, tlsRptSummary } from './email-query';
 
 // Mock fetch globally
 const mockFetch = vi.fn();
@@ -141,5 +141,79 @@ describe('queryEmailRecords', () => {
 
     expect(result.spf).toHaveLength(1);
     expect(result.txt).toHaveLength(2);
+  });
+});
+
+describe('email DNS evidence', () => {
+  function zone(records: Record<string, string[] | number>) {
+    mockFetch.mockReset().mockImplementation(async (url: string) => {
+      const params = new URL(url).searchParams;
+      const type = params.get('type');
+      const result = records[type === 'MX' ? 'MX' : params.get('name')!] ?? [];
+      return Response.json(typeof result === 'number' ? { Status: result } : {
+        Status: 0, Answer: result.map(data => ({ data, TTL: 300, type: type === 'MX' ? 15 : 16 }))
+      });
+    });
+  }
+
+  it('distinguishes Null MX, conflicting records, implicit fallback and NXDOMAIN', async () => {
+    zone({ MX: ['0 .'] });
+    const decline = await queryEmailRecords('example.com');
+    expect(mxStatus(decline.mx)).toBe('null');
+    expect(decline.isEmailEnabled).toBe(false);
+    expect(decline.provider).toBe('');
+    zone({ MX: ['0 .', '10 mail.example.com.'] });
+    expect(mxStatus((await queryEmailRecords('example.com')).mx)).toBe('conflict');
+    zone({});
+    expect(mxStatus((await queryEmailRecords('example.com')).mx)).toBe('implicit');
+    zone({ MX: 3 });
+    expect((await queryEmailRecords('example.com')).nonexistent).toBe(true);
+  });
+
+  it('matches provider suffixes on DNS label boundaries', async () => {
+    zone({ MX: ['10 aspmx.l.google.com.example.org.', '20 notoutlook.com.'] });
+    expect((await queryEmailRecords('example.com')).provider).toBe('Custom / Other');
+  });
+
+  it('keeps siblings on a failed query and checks TLS reporting once', async () => {
+    zone({ MX: 2, '_smtp._tls.example.com': ['v=TLSRPTv1; rua=mailto:tls@example.com'], 'example.com': ['v=spf1 all'] });
+    const data = await queryEmailRecords('example.com');
+    expect(data.unavailable).toEqual(['MX']);
+    expect(emailSummary('example.com', data).map(stat => stat.value)).toEqual(['Unavailable', 'Allows anyone', 'None found']);
+    expect(tlsRptSummary(data.tlsRpt)).toContain('mailto:tls@example.com');
+    expect(mockFetch.mock.calls.filter(([url]) => url.includes('_smtp._tls.'))).toHaveLength(1);
+  });
+
+  it('discards duplicate policies at one level and finds the inherited policy', async () => {
+    zone({
+      'a.example.com': ['v=spf1 -all', 'v=spf1 ~all', 'v=spf10 ignore'],
+      '_dmarc.a.example.com': ['v=DMARC1; p=none', 'v=DMARC1; p=reject'],
+      '_dmarc.example.com': ['v=DMARC1; p=reject; sp=none; psd=n']
+    });
+    const data = await queryEmailRecords('a.example.com');
+    expect(data.spf).toHaveLength(2);
+    expect(data.spfAnalysis).toBeNull();
+    expect(data.dmarcConflicts).toEqual(['a.example.com']);
+    expect(data.dmarcSource).toBe('example.com');
+    expect(data.dmarcAnalysis?.subdomainPolicy).toBe('none');
+  });
+
+  it('limits a deep DMARC walk to eight names', async () => {
+    zone({});
+    await queryDmarc('a.b.c.d.e.f.g.h.i.example.com');
+    expect(mockFetch).toHaveBeenCalledTimes(8);
+    expect(mockFetch.mock.calls[1][0]).toContain('_dmarc.e.f.g.h.i.example.com');
+  });
+
+  it('stops at a public suffix and prefers the organization directly beneath it', async () => {
+    zone({ '_dmarc.example.co.uk': ['v=DMARC1; p=reject'], '_dmarc.co.uk': ['v=DMARC1; p=none; psd=y'] });
+    expect((await queryDmarc('a.example.co.uk')).dmarcSource).toBe('example.co.uk');
+    expect(mockFetch).toHaveBeenCalledTimes(3);
+  });
+
+  it('reports outages and propagates cancellation', async () => {
+    mockFetch.mockRejectedValue(new Error('unavailable'));
+    await expect(queryEmailRecords('example.com')).rejects.toThrow('Email DNS lookups failed');
+    await expect(queryEmailRecords('example.com', 'google', AbortSignal.abort())).rejects.toMatchObject({ name: 'AbortError' });
   });
 });

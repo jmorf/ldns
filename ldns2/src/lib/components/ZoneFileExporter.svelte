@@ -1,9 +1,9 @@
 <script lang="ts">
     import { File, ChevronDown } from "lucide-svelte";
-    import { generateZoneFile } from "@ldns/core";
+    import { generateZoneFile, type DnsData } from "@ldns/core";
     
     interface Props {
-        dnsData: any;
+        dnsData: DnsData;
         domain: string;
         variant?: "dropdown" | "icon";
         size?: "sm" | "md" | "lg";
@@ -78,8 +78,8 @@
         <button
             onclick={() => showDropdown = !showDropdown}
             class={`${getSizeClasses()} flex items-center gap-1 bg-surface-3 hover:bg-surface-3 text-fg rounded transition-colors`}
-            disabled={!dnsData}
-            title="Export BIND-compatible zone file"
+            disabled={!Object.values(dnsData).some(records => records.length)}
+            title="Export the displayed records as a BIND zone fragment"
         >
             <File class="w-3 h-3" />
             Zone File
@@ -108,7 +108,7 @@
     <button
         onclick={exportZoneFile}
         class={`${getSizeClasses()} flex items-center gap-1 bg-surface-3 hover:bg-surface-3 text-fg rounded transition-colors`}
-        disabled={!dnsData}
+        disabled={!Object.values(dnsData).some(records => records.length)}
         title="Download BIND zone file"
     >
         <File class="w-3 h-3" />

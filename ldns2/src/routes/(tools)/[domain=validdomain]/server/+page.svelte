@@ -1,18 +1,21 @@
 <script lang="ts">
-  import { domain } from '$lib/state.svelte';
+  import { getDomain } from '#lib/state.svelte.ts';
   import { onMount } from 'svelte';
-  import { page } from '$app/stores';
-  import { proxy, type ServerResult, type AsnResponse } from '$lib/proxy-client';
-  import ToolPage from '$lib/components/ToolPage.svelte';
-  import RefreshButton from '$lib/components/RefreshButton.svelte';
-  import ShareButton from '$lib/components/ShareButton.svelte';
-  import SkeletonRows from '$lib/components/SkeletonRows.svelte';
-  import AsnInline from '$lib/components/AsnInline.svelte';
-  import SectionHeader from '$lib/components/SectionHeader.svelte';
-  import SEO from '$lib/components/SEO.svelte';
-  import FaqJsonLd from '$lib/components/FaqJsonLd.svelte';
-  import { generateServerFaqJsonLd } from '$lib/utils/faqJsonLd';
+  import { page } from '$app/state';
+  import { proxy, lookupByIp, type ServerResult, type AsnResponse } from '#lib/proxy-client.ts';
+  import ToolPage from '#lib/components/ToolPage.svelte';
+  import RefreshButton from '#lib/components/RefreshButton.svelte';
+  import ShareButton from '#lib/components/ShareButton.svelte';
+  import SkeletonRows from '#lib/components/SkeletonRows.svelte';
+  import { specialIpLabel } from '@ldns/core/ip';
+  import AsnInline from '#lib/components/AsnInline.svelte';
+  import SectionHeader from '#lib/components/SectionHeader.svelte';
+  import SEO from '#lib/components/SEO.svelte';
+  import FaqJsonLd from '#lib/components/FaqJsonLd.svelte';
+  import { generateServerFaqJsonLd } from '#lib/utils/faqJsonLd.ts';
   import { getResponseTimeColor, getStatusColor, formatResponseTime } from '@ldns/core/server-info';
+
+  const domain = getDomain();
 
   let result = $state<ServerResult | null>(null);
   let loading = $state(false);
@@ -20,27 +23,19 @@
   let useHttp = $state(false);
   let asnByIp = $state<Record<string, AsnResponse>>({});
 
-  async function load() {
+  async function load(force = false) {
     if (!domain.name || !domain.isValid) return;
     loading = true;
     error = '';
     try {
-      result = await proxy.server(domain.name, useHttp);
-      // Kick off ASN lookups for any A/AAAA from the existing DNS state
-      const ips = [
-        ...(domain.toolState.dns?.data?.A?.map((r: { data: string }) => r.data) ?? []),
-        ...(domain.toolState.dns?.data?.AAAA?.map((r: { data: string }) => r.data) ?? [])
-      ];
-      Promise.all(
-        ips.map(async (ip) => {
-          try {
-            const asn = await proxy.asn(ip);
-            asnByIp = { ...asnByIp, [ip]: asn };
-          } catch {
-            /* swallow per-IP failures */
-          }
-        })
-      );
+      if (!result || force) {
+        asnByIp = {};
+        if (force) domain.resetToolState('dns');
+        void domain.lookupAddresses()
+          .then(ips => lookupByIp(ips, proxy.asn, domain.signal, force))
+          .then(data => { asnByIp = data; });
+      }
+      result = await proxy.server(domain.name, useHttp, { signal: domain.signal, force });
     } catch (e) {
       error = e instanceof Error ? e.message : 'Server lookup failed';
     } finally {
@@ -49,7 +44,7 @@
   }
 
   function handleRefresh() {
-    return load();
+    return load(true);
   }
 
   function toggleHttp() {
@@ -87,24 +82,12 @@
   const ipv4: string[] = $derived(dnsData?.A?.map((r: { data: string }) => r.data) ?? []);
   const ipv6: string[] = $derived(dnsData?.AAAA?.map((r: { data: string }) => r.data) ?? []);
 
-  // Loose-cast the partial server-shaped object: the FAQ generator only reads
-  // .response.status, but the type signature wants the full record.
-  const faqJsonLd = $derived(success && success.info
-    ? generateServerFaqJsonLd(
-        domain.name,
-        {
-          info: { ip: ipv4[0] ?? null, httpVersion: null, server: success.info.server, location: null, lastChecked: new Date().toISOString() },
-          headers: success.info.headers,
-          ssl: null,
-          response: { status: success.info.status, time: success.info.responseTime, size: null, redirects: success.redirects?.redirectCount ?? 0 }
-        } as Parameters<typeof generateServerFaqJsonLd>[1]
-      )
-    : null);
+  const faqJsonLd = $derived(generateServerFaqJsonLd(domain.name, success?.info ?? null));
 </script>
 
 <SEO
-  title="{$page.params.domain} Server Information"
-  description="Server, headers, redirects, technology stack, and security headers for {$page.params.domain}."
+  title="{page.params.domain} Server Information"
+  description="Server, headers, redirects, technology stack, and security headers for {page.params.domain}."
 />
 
 <FaqJsonLd faqData={faqJsonLd} />
@@ -119,7 +102,7 @@
   {#snippet actions()}
     <div class="flex gap-2">
       <label class="flex items-center gap-1.5 text-[11px] text-fg-muted cursor-pointer">
-        <input type="checkbox" checked={useHttp} onchange={toggleHttp} class="w-3.5 h-3.5" />
+        <input type="checkbox" disabled={loading} checked={useHttp} onchange={toggleHttp} class="w-3.5 h-3.5" />
         Start from HTTP
       </label>
       <ShareButton />
@@ -130,13 +113,13 @@
   {#if loading && !result}
     <SkeletonRows rows={5} />
   {:else if success && success.info}
-    {@const info = success.info}
+    {const info = $derived(success.info)}
     <div class="space-y-6">
       <!-- Hero stat block -->
       <div class="bg-surface border border-line rounded-xl p-5">
         <div class="flex items-end justify-between">
           <div>
-            <p class="text-[10px] uppercase tracking-wider text-fg-subtle">Response time</p>
+            <p class="text-[10px] uppercase tracking-wider text-fg-subtle">Final response time</p>
             <p class="text-4xl font-semibold tabular-nums mt-1 {colorMap[getResponseTimeColor(info.responseTime)]}">
               {formatResponseTime(info.responseTime)}
             </p>
@@ -145,6 +128,12 @@
             {info.status} {info.statusText}
           </span>
         </div>
+        <p class="text-xs text-fg-muted mt-2">
+          {#if success.redirects?.redirectCount}
+            Total including redirects · {formatResponseTime(success.redirects.totalTime)} ·
+          {/if}
+          {#if info.observedAt}Checked from LDNS on {new Date(info.observedAt).toLocaleString()}{/if}
+        </p>
         <p class="text-[11px] text-fg-subtle mt-3 truncate font-mono" title={info.url}>{info.url}</p>
       </div>
 
@@ -155,7 +144,7 @@
             <span class="px-2 py-0.5 text-[11px] font-medium rounded-full border {techCategoryClass[t.category]}">{t.name}</span>
           {/each}
           {#if success.altSvc.http3}
-            <span class="px-2 py-0.5 text-[11px] font-medium rounded-full border bg-ok-500/10 text-ok-400 border-ok-500/30" title={success.altSvc.raw ?? ''}>HTTP/3</span>
+            <span class="px-2 py-0.5 text-[11px] font-medium rounded-full border bg-ok-500/10 text-ok-400 border-ok-500/30" title={success.altSvc.raw ?? ''}>HTTP/3 advertised</span>
           {/if}
         </div>
       {/if}
@@ -183,7 +172,11 @@
                   <span class="text-[10px] uppercase tracking-wider text-fg-subtle mr-2">IPv4</span>
                   <span class="font-mono text-sm text-fg">{ip}</span>
                 </div>
-                <AsnInline info={asnByIp[ip] ?? null} />
+                {#if specialIpLabel(ip)}
+                  <span class="text-xs text-fg-muted">{specialIpLabel(ip)}</span>
+                {:else}
+                  <AsnInline info={asnByIp[ip] ?? null} />
+                {/if}
               </div>
             {/each}
             {#each ipv6 as ip}
@@ -192,7 +185,11 @@
                   <span class="text-[10px] uppercase tracking-wider text-fg-subtle mr-2">IPv6</span>
                   <span class="font-mono text-sm text-fg truncate inline-block max-w-[260px] align-middle" title={ip}>{ip}</span>
                 </div>
-                <AsnInline info={asnByIp[ip] ?? null} />
+                {#if specialIpLabel(ip)}
+                  <span class="text-xs text-fg-muted">{specialIpLabel(ip)}</span>
+                {:else}
+                  <AsnInline info={asnByIp[ip] ?? null} />
+                {/if}
               </div>
             {/each}
           </div>
@@ -261,7 +258,7 @@
 
       <!-- Full headers -->
       <details class="bg-surface border border-line rounded-xl">
-        <summary class="p-4 cursor-pointer text-[11px] font-semibold uppercase tracking-wider text-primary-400 hover:text-fg list-none">All Headers ({Object.keys(info.headers).length})</summary>
+        <summary class="p-4 cursor-pointer text-[11px] font-semibold uppercase tracking-wider text-primary-400 hover:text-fg list-none">Public headers ({Object.keys(info.headers).length})</summary>
         <div class="px-4 pb-4 space-y-1 max-h-72 overflow-y-auto">
           {#each Object.entries(info.headers).sort((a, b) => a[0].localeCompare(b[0])) as [k, v]}
             <div class="flex justify-between items-start gap-2 text-[11px]">
@@ -274,7 +271,7 @@
 
       <!-- Powered-by footer -->
       <p class="text-[10px] text-fg-subtle text-center pt-2">
-        Headers fetched server-side via ldns.com. <a class="text-primary-500 hover:underline" href="/{domain.name}/headers">View raw headers →</a>
+        Headers fetched server-side via ldns.com. <a class="text-primary-500 hover:underline" href="/{domain.name}/headers{domain.queryConfig.search}">View public headers →</a>
       </p>
     </div>
   {/if}

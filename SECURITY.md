@@ -16,23 +16,25 @@ Out of scope: vulnerabilities in the upstream services LDNS queries (Cloudflare 
 
 ## Threat model notes for self-hosters
 
-Two design decisions are worth understanding before you deploy this yourself.
+### Outbound requests
 
-### 1. The SSRF guards assume Cloudflare's egress restriction
+The server, headers and security routes accept public domains. Before connecting, LDNS checks both A and AAAA answers through Cloudflare DNS. A successful empty answer in one family is allowed when the other supplies a public address. Incomplete checks fail closed.
 
-Several `/api/*` endpoints (`server`, `headers`, `security/headers`, `security/probes`) fetch a **user-supplied host** server-side. That is the product working as intended (it's how you inspect a domain's headers), but it means the server makes requests to arbitrary addresses on request.
+The server follows HTTP and HTTPS redirects manually. It checks each destination URL before fetching it and resolves each new hostname once per lookup. Redirects with credentials, nonstandard ports or private destinations are rejected. File existence checks stop at the first response. Public server results omit Set-Cookie headers and the query and fragment portions of traced URLs.
 
-`ldns2/src/lib/server/ssrf.ts` defends this by resolving the domain over DoH and rejecting private/loopback/link-local/CGNAT answers, and by re-validating **every redirect hop** against the same rules before the socket is opened.
+**Keep network egress restrictions in place.** A DNS check and the subsequent connection are separate operations. The application cannot pin the destination IP or prevent an address change between them. When self-hosting, isolate the Worker or use a firewall or proxy that blocks access to private networks and metadata services. See the [OWASP guidance on server-side requests](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html).
 
-What it does **not** do is re-resolve hostnames on each redirect hop, so a hostname whose DNS answer changes between the check and the connection (DNS rebinding), or a redirect to a hostname that resolves to a private address, is a residual risk. **On Cloudflare Workers this is contained** because the runtime itself refuses to route to RFC1918 / loopback addresses.
+### Request and memory limits
 
-**If you deploy this on a runtime without that restriction (the SvelteKit Node adapter, a VPS, a container), that containment is gone and these endpoints become a working SSRF vector into your internal network and cloud metadata service (`169.254.169.254`).** If you self-host off Cloudflare, you must add your own egress controls: resolve-and-pin to the verified IP, an egress firewall/proxy that blocks internal ranges, or a network-isolated worker.
+The API checks origins and applies its per-IP, per-endpoint rate limit before reading the edge cache. Non-browser clients can omit Origin. A Firefox extension origin identifies the scheme and UUID format only. Neither proves the caller's identity.
 
-### 2. The origin allow-list is not a rate limit
+The in-memory counter applies to one Worker isolate. It holds up to 50,000 active keys and rejects new keys when full until old windows expire. Use an edge rate-limiting rule or a shared counter for limits across isolates. Flags in both Wrangler configs enable cancellation when the client disconnects.
 
-`ldns2/src/lib/server/cors.ts` treats a missing `Origin` header as same-origin and allows it: necessary for same-origin browser fetches, but it means non-browser clients (`curl`, scripts) are not gated by it. It is CSRF/embedding protection, not abuse protection.
+The shared client caps each decoded JSON response at 1 MiB, or 8 MiB for certificate data. A larger result can fail even for a legitimate large domain. WHOIS has a 256 KiB limit. These limits apply per response. Monitor memory and upstream errors under concurrent load.
 
-Abuse control is the per-IP rate limit in `ldns2/src/lib/server/handler.ts` plus edge caching. Note the limiter is **in-memory per isolate**, so on Cloudflare the effective ceiling is a multiple of the configured value. If you run this at any scale, put a durable counter (KV / Durable Object) or a platform rate-limiting rule in front of it, particularly for any endpoint that spends money or hits a keyed upstream.
+### Extension permissions
+
+Both extensions need access to HTTP and HTTPS sites to inspect server headers. LDNS runs lookup requests in the extension UI. Server-side egress controls apply to the website only. Opening a tab can contact third-party services directly. See [extension privacy details](ldns-ext/PRIVACY.md).
 
 ## Supported versions
 

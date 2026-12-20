@@ -12,7 +12,7 @@ import {
     generateEmailFaqJsonLd,
     generateRdapFaqJsonLd,
 } from './faqJsonLd';
-import type { DnsData, EmailData, ParsedRdapData } from '$lib/state.svelte';
+import type { DnsData, EmailData, ParsedRdapData } from '#lib/state.svelte.ts';
 
 const DOMAIN = 'example.com';
 
@@ -48,6 +48,9 @@ describe('generateMxFaqJsonLd', () => {
     it('returns FAQ with educational questions when no MX records', () => {
         const result = generateMxFaqJsonLd(DOMAIN, []);
         assertValidFaqPage(result);
+        expect(JSON.stringify(result)).toContain('A or AAAA');
+        const decline = generateMxFaqJsonLd(DOMAIN, [{ data: '0 .', ttl: 60, type: 15 }]);
+        expect(JSON.stringify(decline)).toContain('declines incoming mail');
     });
 
     it('returns null for empty domain', () => {
@@ -114,7 +117,7 @@ describe('generateTxtFaqJsonLd', () => {
 
 describe('generateSpfFaqJsonLd', () => {
     const baseEmailData: EmailData = {
-        mx: [], spf: [], txt: [], dmarc: [], mtaSts: [], bimi: [],
+        mx: [], spf: [], txt: [], dmarc: [], mtaSts: [], bimi: [], tlsRpt: [], unavailable: [], dmarcConflicts: [],
         isEmailEnabled: false, provider: '', spfAnalysis: null, dmarcAnalysis: null
     };
 
@@ -141,7 +144,7 @@ describe('generateSpfFaqJsonLd', () => {
 
 describe('generateDmarcFaqJsonLd', () => {
     const baseEmailData: EmailData = {
-        mx: [], spf: [], txt: [], dmarc: [], mtaSts: [], bimi: [],
+        mx: [], spf: [], txt: [], dmarc: [], mtaSts: [], bimi: [], tlsRpt: [], unavailable: [], dmarcConflicts: [],
         isEmailEnabled: false, provider: '', spfAnalysis: null, dmarcAnalysis: null
     };
 
@@ -169,10 +172,10 @@ describe('generateIpFaqJsonLd', () => {
         expect(JSON.stringify(result)).toContain('IPv6');
     });
 
-    it('reports no IPv6 when absent', () => {
+    it('reports only the absence of AAAA records', () => {
         const result = generateIpFaqJsonLd(DOMAIN, [{ data: '1.2.3.4', ttl: 300, type: 1 }], []);
         assertValidFaqPage(result);
-        expect(JSON.stringify(result)).toContain('does not');
+        expect(JSON.stringify(result)).toContain('No AAAA records were returned');
     });
 
     it('returns null for empty domain', () => {
@@ -193,6 +196,18 @@ describe('generateDnsFaqJsonLd', () => {
         assertValidFaqPage(result);
     });
 
+    it('distinguishes alias targets, null MX, and DNSSEC key presence', () => {
+        const data: DnsData = {
+            A: [{ data: '1.2.3.4', owner: 'edge.example.net', ttl: 0, type: 1 }],
+            MX: [{ data: '0 .', ttl: 300, type: 15 }],
+            DNSKEY: [{ data: 'key', ttl: 300, type: 48 }]
+        };
+        const text = JSON.stringify(generateDnsFaqJsonLd(DOMAIN, data));
+        expect(text).toContain('edge.example.net');
+        expect(text).toContain('Null MX');
+        expect(text).toContain('cannot confirm DNSSEC validation');
+    });
+
     it('returns null for empty domain', () => {
         expect(generateDnsFaqJsonLd('', { A: [] })).toBeNull();
     });
@@ -207,7 +222,7 @@ describe('generateEmailFaqJsonLd', () => {
         const data: EmailData = {
             isEmailEnabled: true,
             mx: [{ data: '10 mail.example.com', ttl: 300, type: 15 }],
-            spf: [], txt: [], dmarc: [], mtaSts: [], bimi: [],
+            spf: [], txt: [], dmarc: [], mtaSts: [], bimi: [], tlsRpt: [], unavailable: [], dmarcConflicts: [],
             provider: '', spfAnalysis: null, dmarcAnalysis: null
         };
         const result = generateEmailFaqJsonLd(DOMAIN, data);

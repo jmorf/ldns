@@ -6,12 +6,12 @@ A fast, privacy-focused Chrome & Firefox extension for DNS records, WHOIS/RDAP d
 
 | Feature | Description |
 |---------|-------------|
-| **DNS Records** | A, AAAA, MX, TXT, NS, SOA, CAA, CNAME via encrypted DoH |
+| **DNS Records** | A, AAAA, MX, TXT, NS, SOA, CAA and observed CNAME chains via encrypted DoH |
 | **DNS Propagation** | Compare records across Cloudflare, Google, and DNS.SB |
 | **Reverse DNS** | Auto PTR lookups for A and AAAA records (IPv4 + IPv6) |
-| **ASN / Origin** | IP-to-ASN lookup via Team Cymru DNS service |
+| **ASN / Origin** | Team Cymru origin ASNs and optional RIPEstat route validation |
 | **WHOIS/RDAP** | Registration, expiry, DNSSEC, domain age countdown |
-| **Email Security** | SPF, DMARC, BIMI, MTA-STS, **DKIM** with provider detection |
+| **Email Security** | SPF, DMARC, BIMI, MTA-STS, TLS-RPT, **DKIM** with provider detection |
 | **Server Info** | Headers, redirects, response time, tech detection, **security headers**, **HTTP/3** |
 | **Subdomains** | Scan Certificate Transparency logs for subdomains |
 | **Privacy First** | No accounts, no tracking, all queries direct to public services |
@@ -20,6 +20,7 @@ A fast, privacy-focused Chrome & Firefox extension for DNS records, WHOIS/RDAP d
 
 ### DNS Records
 - Query A, AAAA, MX, TXT, NS, SOA, CAA records
+- Refresh compares against the last successful answers in memory. Failed record types never count as deletions.
 - Multiple DNS-over-HTTPS providers (Cloudflare, Google, DNS.SB)
 - Filter by record type with one-click copy
 - **DNS Propagation Comparison**: Toggle to compare results across all 3 providers with mismatch highlighting and per-provider latency
@@ -33,11 +34,11 @@ A fast, privacy-focused Chrome & Firefox extension for DNS records, WHOIS/RDAP d
 - **Domain Age & Expiry Countdown**: Color-coded banner (green >90d, yellow 30-90d, red <30d)
 
 ### Email Security
-- MX record analysis with provider detection (40+ providers)
+- Mail delivery targets, Null MX and provider hints
 - SPF record parsing and validation
-- DMARC policy analysis
-- BIMI and MTA-STS detection
-- **DKIM**: Probes 20+ common selectors, displays found keys with algorithm and key length
+- Published and inherited DMARC policies, including testing mode
+- TLS-RPT, BIMI and MTA-STS records
+- DKIM checks 22 common selectors and separates published, revoked and invalid keys
 
 ### Server Info
 - HTTP response headers and server software detection
@@ -50,7 +51,7 @@ A fast, privacy-focused Chrome & Firefox extension for DNS records, WHOIS/RDAP d
 - **security.txt and robots.txt** indicators
 
 ### Subdomain Discovery
-- Scan Certificate Transparency logs via crt.sh
+- Certificate names from crt.sh or CertSpotter, with wildcard patterns listed separately
 - Deduplicated, sorted results with copy buttons
 - Live filter input
 - CSV export
@@ -74,7 +75,7 @@ Available on [addons.mozilla.org](https://addons.mozilla.org), search for "LDNS"
 
 ### From Source (Developer Mode)
 1. Clone this repository
-2. Run `npm install` **from the repository root** (the extension depends on the `@ldns/core` workspace package)
+2. Run `npm ci` **from the repository root** (the extension depends on the `@ldns/core` workspace package)
 3. Run `npm run build` in `ldns-ext/`
 4. Open `chrome://extensions` in Chrome
 5. Enable "Developer mode"
@@ -85,7 +86,7 @@ Available on [addons.mozilla.org](https://addons.mozilla.org), search for "LDNS"
 LDNS is designed with privacy in mind:
 - No analytics, telemetry, or accounts
 - DNS, RDAP and CT-log queries go directly to public services
-- **Nothing is ever sent to LDNS servers**. The extension has no backend
+- The extension has no lookup backend. Opening a report on ldns.com sends the selected hostname and any nondefault resolver to the website.
 - All preferences and recent searches stay in your local browser storage
 - See [PRIVACY.md](PRIVACY.md) for full details
 
@@ -96,25 +97,33 @@ LDNS is designed with privacy in mind:
 | `activeTab` | Read current tab URL for auto-lookup |
 | `storage` | Save preferences locally |
 | `host_permissions` | Query DNS providers, fetch server info, CT logs |
+| `sidePanel` | Open the optional Chrome side panel |
+| Firefox data permissions | Disclose hostname lookups and request separate consent for a saved CertSpotter key |
 
 ## Development
 
-```bash
-npm install         # from the repository root: installs all workspace packages
-npm run dev         # development with hot reload
-npm run check       # type checking
-npm run build       # Chrome build → dist/
-npm run build:firefox  # Firefox build → dist-firefox/
-npm test -w @ldns/core   # run the shared-core test suite (137 tests)
-npm run generate:description  # regenerate STORE_DESCRIPTION.txt (release prep)
+Run these commands from the repository root.
+
+```sh
+npm ci
+npm run dev -w ldns-ext
+npm run check -w ldns-ext
+npm test -w ldns-ext
+npm test -w @ldns/core
+npm run build -w ldns-ext
+npm run build:firefox -w ldns-ext
 ```
+
+## Packaging
+
+Run `npm run package:release -w ldns-ext` from the repository root to regenerate the store text, both browser ZIPs and the reviewer source ZIP. See [store submission notes](SUBMISSION.md) and [reviewer build instructions](SOURCE_BUILD_INSTRUCTIONS.md).
 
 ## Tech Stack
 
 - Svelte 5
 - TypeScript (strict)
 - Tailwind CSS v4
-- Vite + crxjs
+- Vite
 - Chrome Extension Manifest V3
 
 ## License

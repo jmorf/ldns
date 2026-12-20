@@ -1,200 +1,43 @@
-# LDNS Extension, Source Build Instructions
+# Building LDNS from the Firefox source archive
 
-This document explains how to reproduce the submitted Firefox add-on (`ldns-firefox.zip`) from source.
+The source ZIP contains a standalone npm workspace. The extension in `ldns-ext/` imports the local TypeScript sources in `packages/core/`. The website and a running server are unnecessary for the build.
 
----
+## Environment
 
-## 1. Operating system & build environment
+Use Node.js 22.19 or newer, npm 10 or newer, and the `zip` and `unzip` utilities on macOS, Linux or Windows with WSL. I built the release with Node.js 24.21.0 and npm 11.19.0 on macOS. The dependency installation uses the public npm registry. The build requires no API keys, credentials or global JavaScript packages.
 
-The build is platform-independent, verified to produce an identical output zip on:
+## Reproduce the Firefox package
 
-- **macOS** 14+ (primary build platform)
-- **Linux**: any distribution with Node.js available (Ubuntu 22.04+ tested)
-- **Windows** 10/11 with WSL2 (the packaging step shells out to the `zip` command, which is not available in native PowerShell/CMD: use WSL, Git Bash, or install a zip utility on PATH)
+Start in the directory containing the supplied `ldns-source.zip`. Extract to a fresh directory and run the commands at the root of that extracted workspace.
 
-No native compilation is performed; everything runs in pure Node.js.
-
----
-
-## 2. Required programs and versions
-
-| Program | Required version | Purpose |
-|---------|-------------------|---------|
-| Node.js | **v18.0.0 or higher** (v20 LTS or v22 LTS recommended; built and tested on v22) | Runs the build script and Vite |
-| npm | **v9 or higher** (ships with Node.js 18+) | Installs dependencies |
-| `unzip` | any | Extracts the source archive |
-| `zip` | any | Used internally by the build script to produce the final extension zip |
-
-### Installing Node.js
-
-Download an LTS installer from <https://nodejs.org/> or use a version manager:
-
-- **macOS / Linux**: `brew install node@22`, or `nvm install 22 && nvm use 22`
-- **Windows**: download the MSI from nodejs.org, or `winget install OpenJS.NodeJS.LTS`
-
-Verify the install:
-
-```bash
-node --version    # should print v18.x.x or higher
-npm --version     # should print 9.x.x or higher
-```
-
-No other tooling needs to be installed globally. Every other dependency is locked in `package-lock.json` and installed locally into `node_modules/`.
-
----
-
-## 3. Step-by-step build instructions
-
-These steps reproduce the exact `ldns-firefox.zip` that was submitted.
-
-The source archive is a self-contained **npm workspace**: the extension
-(`ldns-ext/`) depends on the shared `@ldns/core` package (`packages/core/`),
-and the root `package.json` wires them together. Always install from the
-archive root, installing inside `ldns-ext/` alone will not resolve
-`@ldns/core`.
-
-```bash
-# 1. Extract the source archive into a fresh directory
-unzip ldns-source.zip -d ldns
-cd ldns
-
-# 2. Install dependencies deterministically from the workspace lockfile
+```sh
+unzip ldns-source.zip -d ldns-review
+cd ldns-review
 npm ci
-
-# 3. Run the Firefox build pipeline
 npm run build:firefox
 ```
 
-After the build:
+The unsigned add-on is `ldns-ext/ldns-firefox.zip`. Its unpacked files are in `ldns-ext/dist-firefox/`. Compare those files with the contents of the supplied Firefox ZIP. Compare individual files because ZIP timestamps and other archive metadata can vary.
 
-- The unpacked extension is in `ldns-ext/dist-firefox/`
-- The packaged add-on is at `ldns-ext/ldns-firefox.zip`
+To test this build in Firefox, open `about:debugging#/runtime/this-firefox`, select **Load Temporary Add-on** and choose `ldns-ext/dist-firefox/manifest.json`.
 
-The version field in `dist-firefox/manifest.json` is read from `package.json` at build time, so the rebuilt manifest will match the submitted version exactly.
+## How the build works
 
----
+1. The archive root delegates to the extension workspace. The supplied lockfile pins npm packages. The shared library resolves locally through the workspace link.
+2. `ldns-ext/scripts/package-extension.js` runs Vite in Firefox mode. The entry point is `ldns-ext/src/popup/popup.html`. Svelte, TypeScript and Tailwind CSS compile into local assets. The extension includes the domain parser from `tldts` and the shared modules it uses.
+3. `ldns-ext/vite.config.ts` reads `public/manifest.firefox.json` and takes the version from `ldns-ext/package.json`. It copies the icons and Firefox sidebar bridge from `ldns-ext/public/`.
+4. The script zips the contents of the output directory with `manifest.json` at the root. It performs no signing or publishing.
 
-## 4. What the build script does
+The archive includes the original UI, styling, TypeScript, configuration, tests, manifests, scripts and packaged artwork. Runtime responses from DNS and other lookup providers supply data only. All executable code ships with the extension.
 
-`npm run build:firefox` runs [`scripts/build-firefox.js`](scripts/build-firefox.js). It performs every step needed to go from source to packaged extension; there are no manual steps.
+## Optional checks
 
-1. **Vite build** (`npx vite build --config vite.config.firefox.ts`), bundles `.ts` and `.svelte` source using:
-   - Svelte 5 compiler (`@sveltejs/vite-plugin-svelte`) for `.svelte` components
-   - TypeScript compiler for `.ts` files
-   - Tailwind CSS v4 (`@tailwindcss/vite`) for the stylesheet
-   - PostCSS + autoprefixer for vendor prefixes
-   - Rollup + esbuild (used internally by Vite) for module bundling and minification
-2. **Manifest copy**: reads `public/manifest.firefox.json`, injects the version from `package.json`, writes to `dist-firefox/manifest.json`
-3. **Icon copy**, copies `public/icons/*` into `dist-firefox/icons/`
-4. **HTML path fix**, rewrites absolute asset paths (`/assets/...`) to relative paths (`../../assets/...`) so the popup HTML loads correctly inside the extension context
-5. **Zip**, runs `zip -r ../ldns-firefox.zip .` from inside `dist-firefox/` to produce the final packaged add-on
+From the extracted workspace root, run the following commands to check the extension, run the shared and extension tests, or build Chrome.
 
----
-
-## 5. Source files are not transpiled, minified, or machine-generated
-
-Every file in `ldns-source.zip` (outside of `node_modules/`, which is not included) is hand-written, human-readable source:
-
-- `.svelte` files: Svelte 5 single-file components (script + template + style)
-- `.ts` files: TypeScript with original variable names and comments
-- `.css` files: hand-written Tailwind v4 sources
-- `.json` files: manifests and config
-- `.js` files. The three build scripts in `scripts/`, also hand-written
-
-No file in the source archive is the output of another build step. Bundling, transpilation and minification only happen when `npm run build:firefox` runs and only into `dist-firefox/` (which is excluded from the source archive).
-
-The only third-party code in the build output comes from the dependencies declared in `package.json`, all of which are open-source and installable from the public npm registry.
-
----
-
-## 6. Project structure
-
-```
-(archive root: npm workspace)
-├── package.json                   # workspace root: ["packages/*", "ldns-ext"]
-├── package-lock.json              # locked dependency tree: used by `npm ci`
-├── packages/
-│   └── core/                      # @ldns/core: pure TS shared modules:
-│       └── src/                   #   dns-query, rdap-query, email-query, server-info,
-│                                  #   dkim-query, asn-query, ptr, security-checks,
-│                                  #   subdomain-query, parsers, fetch-utils,
-│                                  #   url, domain-parser, types, constants (+ tests)
-└── ldns-ext/
-    ├── src/
-    │   ├── popup/                 # Popup UI (Svelte 5)
-    │   │   ├── popup.html
-    │   │   ├── popup.ts
-    │   │   ├── Popup.svelte
-    │   │   ├── global.css         # Tailwind v4 entry + theme variables
-    │   │   └── components/        # Svelte components (DnsResults, EmailResults, etc.)
-    │   ├── lib/
-    │   │   ├── state/             # extension-state.svelte.ts (Svelte 5 runes)
-    │   │   └── utils/             # cn, storage, export, sidepanel, url, feedback
-    │   └── app.d.ts
-    ├── public/
-    │   ├── manifest.json          # Chrome MV3 manifest
-    │   ├── manifest.firefox.json  # Firefox MV3 manifest (used by the build)
-    │   ├── background.js          # Firefox-only action-click → sidebar bridge
-    │   └── icons/                 # 16 / 48 / 128 px PNGs
-    ├── scripts/
-    │   ├── build-firefox.js       # Firefox build pipeline (`npm run build:firefox`)
-    │   ├── generate-store-description.js   # Regenerates STORE_DESCRIPTION.txt
-    │   └── package-source.js      # Builds this source-review zip
-    ├── package.json
-    ├── vite.config.ts             # Chrome build (crxjs)
-    ├── vite.config.firefox.ts     # Firefox-specific Vite config
-    ├── svelte.config.js
-    ├── tsconfig.json
-    ├── postcss.config.js
-    ├── PRIVACY.md
-    ├── README.md
-    ├── CHANGELOG.md
-    └── SOURCE_BUILD_INSTRUCTIONS.md   # this file
+```sh
+npm run check -w ldns-ext
+npm test
+npm run build:chrome
 ```
 
----
-
-## 7. Dependencies
-
-All listed in `package.json`. Every one is open-source and on npm.
-
-**Build / runtime**
-- Svelte 5 (MIT)
-- Vite 6 (MIT)
-- @sveltejs/vite-plugin-svelte (MIT)
-- TypeScript (Apache-2.0)
-- Tailwind CSS v4 + @tailwindcss/vite + @tailwindcss/postcss (MIT)
-- PostCSS + autoprefixer (MIT)
-- clsx + tailwind-merge (MIT)
-
-**App-level**
-- @ldns/core (MIT): the shared workspace package in `packages/core/`; resolved locally via the workspace, never from the registry
-- psl (MIT): Public Suffix List parser (dependency of @ldns/core), used to identify the registrable domain client-side. Bundled into the popup; no network calls.
-- lucide-svelte (ISC), icon set
-
-**Test (not required for the build)**
-- vitest (MIT), used by the @ldns/core test suite
-
-`npm ci` installs exactly the versions pinned in `package-lock.json`; no other resolver behavior is involved.
-
----
-
-## 8. Optional: running tests
-
-```bash
-npm test -w @ldns/core       # runs the shared-core Vitest suite (137 tests, a few seconds)
-npm run check -w ldns-ext    # svelte-check + tsc, type-check the extension
-```
-
-Tests are not required to produce the extension build but are included for completeness.
-
----
-
-## 9. Reproducibility checklist
-
-If your built `ldns-firefox.zip` differs from the submitted one, please verify:
-
-- `node --version` is >= 18 (built and tested on v22)
-- `npm ci` was used (not `npm install`): `npm install` may resolve newer transitive versions
-- The `package-lock.json` is the one shipped in the source archive, unchanged
-- The build was run from a clean working directory (no leftover `dist-firefox/` from a previous run; the build script removes it, but a stale `node_modules/` from a different lockfile can still interfere, `rm -rf node_modules dist-firefox && npm ci && npm run build:firefox` is the cleanest path)
+The optional Chrome build writes `ldns-ext/dist/`. The full repository also has a website workspace with separate tests. Those tests are outside this archive.

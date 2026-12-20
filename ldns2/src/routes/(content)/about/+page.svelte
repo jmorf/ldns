@@ -1,10 +1,10 @@
 <script lang="ts">
   import { Globe, GitBranch, Rocket, Mail, ShieldCheck, Server, Network, Scale, Bug, Code2 } from 'lucide-svelte';
-  import { SiGithub } from '@icons-pack/svelte-simple-icons';
+  import BrandIcon from '#lib/components/BrandIcon.svelte';
 
   const GITHUB_URL = 'https://github.com/jmorf/ldns';
-  import SEO from '$lib/components/SEO.svelte';
-  import Eyebrow from '$lib/components/Eyebrow.svelte';
+  import SEO from '#lib/components/SEO.svelte';
+  import Eyebrow from '#lib/components/Eyebrow.svelte';
 
   interface Capability {
     n: string;
@@ -56,7 +56,7 @@
     </h2>
     <div class="grid sm:grid-cols-2 gap-4">
       {#each capabilities as c}
-        {@const Icon = c.icon}
+        {const Icon = $derived(c.icon)}
         <a
           href={c.href}
           class="group bg-surface-2 border border-line rounded-xl p-5 hover:border-primary-500/30 transition-colors"
@@ -160,7 +160,7 @@
         class="group bg-surface border border-line rounded-xl p-5 hover:border-primary-500/30 transition-colors"
       >
         <span class="text-fg-subtle group-hover:text-primary-400 transition-colors inline-block">
-          <SiGithub size={16} />
+          <BrandIcon name="github" size={16} />
         </span>
         <h3 class="text-base font-semibold text-fg mt-3 group-hover:text-primary-400 transition-colors">Browse the source</h3>
         <p class="text-sm text-fg-muted leading-relaxed mt-1.5">Site, extension and shared library in one repository.</p>

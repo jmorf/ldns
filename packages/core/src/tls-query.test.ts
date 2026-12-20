@@ -68,4 +68,10 @@ describe('fetchTlsCertificate', () => {
     const r = await fetchTlsCertificate('example.com');
     expect(r?.serialNumber).toBeUndefined();
   });
+
+  it('ignores invalid dates and keeps the first certificate on a tie', async () => {
+    const rows = [{ ...sampleCert, not_before: '' }, sampleCert, { ...sampleCert, id: 99 }];
+    mockFetch.mockResolvedValue(Response.json(rows));
+    expect((await fetchTlsCertificate('example.com'))?.id).toBe(String(sampleCert.id));
+  });
 });

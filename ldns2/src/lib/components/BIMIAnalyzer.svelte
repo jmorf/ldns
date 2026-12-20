@@ -1,6 +1,6 @@
 <script lang="ts">
-    import Badge from '$lib/components/ui/badge.svelte';
-    import type { BadgeVariant } from '$lib/components/ui/badge.svelte';
+    import Badge from '#lib/components/ui/badge.svelte';
+    import type { BadgeVariant } from '#lib/components/ui/badge.svelte';
     import { CheckCircle, AlertCircle, Image } from 'lucide-svelte';
     import CopyButton from "./CopyButton.svelte";
     
@@ -98,7 +98,7 @@
     }
 
     // Analyze BIMI records
-    const bimiAnalysis = $derived(() => {
+    const bimiAnalysis = $derived.by(() => {
         if (!bimiRecords || bimiRecords.length === 0) {
             return {
                 hasBimi: false,
@@ -117,9 +117,9 @@
         const issues: string[] = [];
         let hasErrors = false;
 
-        // Check for multiple BIMI records
-        if (records.length > 1) {
-            issues.push('Multiple BIMI records found - only one should exist');
+        const owners = bimiRecords.map(record => record.owner).filter(Boolean);
+        if (new Set(owners).size < owners.length) {
+            issues.push('Multiple BIMI records for one selector');
             hasErrors = true;
         }
 
@@ -171,9 +171,9 @@
     <!-- Compact view -->
     <div class="flex items-center gap-2">
         <Image class="w-4 h-4 text-blue-400" />
-        {#if bimiAnalysis().hasBimi}
-            <Badge variant={bimiAnalysis().valid ? 'green' : 'red'} class="text-xs">
-                BIMI {bimiAnalysis().valid ? 'Valid' : 'Invalid'}
+        {#if bimiAnalysis.hasBimi}
+            <Badge variant={bimiAnalysis.valid ? 'green' : 'red'} class="text-xs">
+                BIMI {bimiAnalysis.valid ? 'TXT parsed' : 'Review TXT'}
             </Badge>
         {:else}
             <Badge variant="gray" class="text-xs">
@@ -187,9 +187,9 @@
         <div class="flex items-center gap-2 mb-3">
             <Image class="w-5 h-5 text-blue-400" />
             <h3 class="text-lg font-semibold text-fg">BIMI Record Analysis</h3>
-            {#if bimiAnalysis().hasBimi}
-                <Badge variant={bimiAnalysis().valid ? 'green' : 'red'} class="text-sm">
-                    {bimiAnalysis().valid ? 'Valid' : 'Invalid'}
+            {#if bimiAnalysis.hasBimi}
+                <Badge variant={bimiAnalysis.valid ? 'green' : 'red'} class="text-sm">
+                    {bimiAnalysis.valid ? 'TXT parsed' : 'Review TXT'}
                 </Badge>
             {:else}
                 <Badge variant="gray" class="text-sm">
@@ -198,10 +198,10 @@
             {/if}
         </div>
 
-        {#if !bimiAnalysis().hasBimi}
+        {#if !bimiAnalysis.hasBimi}
             <!-- No BIMI record -->
             <div class="text-fg-muted text-sm">
-                No BIMI record was found. BIMI (Brand Indicators for Message Identification) displays your brand logo in email clients.
+                No BIMI record was found for the default or selector1 selectors.
             </div>
             <div class="text-fg-muted text-sm mt-2">
                 <strong>Optional:</strong> BIMI enhances brand recognition but is not required for email functionality.
@@ -209,9 +209,9 @@
         {:else}
             <div class="space-y-4">
                 <!-- Issues -->
-                {#if bimiAnalysis().issues.length > 0}
+                {#if bimiAnalysis.issues.length > 0}
                     <div class="space-y-2 mb-4">
-                        {#each bimiAnalysis().issues as issue}
+                        {#each bimiAnalysis.issues as issue}
                             <div class="flex items-start gap-2 text-sm">
                                 {#if issue.startsWith('Note:')}
                                     <CheckCircle class="w-4 h-4 text-blue-400 mt-0.5" />
@@ -226,7 +226,7 @@
                 {/if}
 
                 <!-- Parsed tags -->
-                {#each bimiAnalysis().records as record}
+                {#each bimiAnalysis.records as record}
                     <div class="space-y-2 mb-4">
                         <div class="text-sm font-medium text-fg mb-2">BIMI Tags</div>
                         <div class="grid gap-2">

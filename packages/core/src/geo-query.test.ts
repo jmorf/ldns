@@ -38,7 +38,7 @@ describe('lookupGeo', () => {
   });
 
   it('queries ipwho.is with the IP in the path', async () => {
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify(SUCCESS)));
+    const fetchMock = vi.fn(async (_url: RequestInfo | URL) => new Response(JSON.stringify(SUCCESS)));
     globalThis.fetch = fetchMock;
 
     await lookupGeo('2606:4700::1111');
@@ -50,13 +50,44 @@ describe('lookupGeo', () => {
       async () => new Response(JSON.stringify({ success: false, message: 'Reserved range' }))
     );
 
-    await expect(lookupGeo('10.0.0.1')).rejects.toThrow('Reserved range');
+    await expect(lookupGeo('1.1.1.1')).rejects.toThrow('Reserved range');
   });
 
   it('throws UpstreamError on HTTP failure', async () => {
     globalThis.fetch = vi.fn(async () => new Response('rate limited', { status: 429 }));
 
     await expect(lookupGeo('1.1.1.1')).rejects.toBeInstanceOf(UpstreamError);
+  });
+
+  it('labels a 429 explicitly', async () => {
+    globalThis.fetch = vi.fn(async () => new Response(null, { status: 429 }));
+    await expect(lookupGeo('1.1.1.1')).rejects.toThrow(/rate limit/);
+  });
+
+  it('does not send documentation addresses to a location provider', async () => {
+    globalThis.fetch = vi.fn();
+    await expect(lookupGeo('2001:db8::1')).rejects.toThrow('Documentation');
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+
+  it.each(['30', 'Sun, 20 Dec 2026 10:00:30 GMT', '86400'])('honors a bounded Retry-After of %s', async retryAfter => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-20T10:00:00Z'));
+    try {
+      const fetch = vi.fn()
+        .mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'Retry-After': retryAfter } }))
+        .mockResolvedValueOnce(Response.json(SUCCESS));
+      globalThis.fetch = fetch;
+      const delay = retryAfter === '86400' ? 3600 : 30;
+      await expect(lookupGeo('1.1.1.1')).rejects.toThrow(String(delay) + ' seconds');
+      vi.advanceTimersByTime(delay * 1000 - 1);
+      await expect(lookupGeo('8.8.8.8')).rejects.toThrow(/rate limit/);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(1);
+      expect((await lookupGeo('8.8.8.8')).city).toBe('San Francisco');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('nulls missing optional fields', async () => {

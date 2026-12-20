@@ -12,30 +12,31 @@ import type {
   DkimResult,
   AsnInfo
 } from '@ldns/core/types';
-import { queryDns } from '@ldns/core/dns-query';
+import { queryDnsDetailed, type DnsIssue } from '@ldns/core/dns-query';
 import { queryRdap } from '@ldns/core/rdap-query';
 import { queryEmailRecords } from '@ldns/core/email-query';
 import {
   isValidDomain,
-  parseDomain,
   getRootDomain,
   extractDomainFromUrl
 } from '@ldns/core/domain-parser';
 import { DEFAULT_RECORD_TYPES } from '@ldns/core/constants';
 import { analyzeServer } from '@ldns/core/server-info';
-import { queryAllProviders, type PropagationData } from '@ldns/core/dns-propagation';
+import { diffDns, dnsSnapshot, queryAllProviders, type PropagationData } from '@ldns/core/dns-propagation';
 import { discoverSubdomains } from '@ldns/core/subdomain-query';
 import { queryDkim } from '@ldns/core/dkim-query';
 import { evaluateSpf, type SpfEvaluation } from '@ldns/core/spf-eval';
 import { checkDnssec, type DnssecCheck } from '@ldns/core/dnssec-check';
-import { checkCaaAgainstIssuer, type CaaIssuerCheck } from '@ldns/core/caa-check';
+import { lookupCaaPolicy, type CaaPolicy, checkCaaAgainstIssuer, type CaaIssuerCheck } from '@ldns/core/caa-check';
 import { fetchTlsCertificate } from '@ldns/core/tls-query';
 import { lookupAsnBatch } from '@ldns/core/asn-query';
+import { specialIpLabel } from '@ldns/core/ip';
+import { lookupPtrBatch } from '@ldns/core/ptr';
 import { lookupGeo, type GeoInfo } from '@ldns/core/geo-query';
 import {
   DEFAULT_SETTINGS,
   getRecentSearches,
-  addRecentSearch,
+  saveRecentSearch,
   recordLookup,
   clearRecentSearches,
   getEndpointPreference,
@@ -48,6 +49,11 @@ import {
   cacheSet
 } from '$lib/utils/storage';
 import { applySidePanelMode } from '$lib/utils/sidepanel';
+
+// Firefox exposes data consent through its WebExtensions API.
+declare const browser: {
+  permissions: { request(options: { data_collection: string[] }): Promise<boolean> };
+};
 
 export type TabName = 'dns' | 'rdap' | 'email' | 'server' | 'subdomains';
 
@@ -62,7 +68,7 @@ class ExtensionState {
   theme = $state<Theme>('system');
   systemPrefersDark = $state(true);
   useHttpForServer = $state(false);
-  recentSearches = $state<RecentSearch[]>([]);
+  recentSearches = $state.raw<RecentSearch[]>([]);
 
   // Resolved theme, what's actually applied. Tracks system preference when
   // `theme === 'system'`, otherwise mirrors the explicit choice.
@@ -73,30 +79,33 @@ class ExtensionState {
 
   settings = $state<Settings>({ ...DEFAULT_SETTINGS });
 
-  dnsState = $state<ToolState<DnsData>>(idleState());
-  rdapState = $state<ToolState<ParsedRdapData>>(idleState());
-  emailState = $state<ToolState<EmailData>>(idleState());
-  serverState = $state<ToolState<ServerAnalysis>>(idleState());
-  propagationState = $state<ToolState<PropagationData>>(idleState());
-  subdomainState = $state<ToolState<SubdomainResult>>(idleState());
-  dkimState = $state<ToolState<DkimResult>>(idleState());
-  asnState = $state<ToolState<Record<string, AsnInfo>>>(idleState());
-  geoState = $state<ToolState<GeoInfo>>(idleState());
-  spfEvalState = $state<ToolState<SpfEvaluation>>(idleState());
-  dnssecState = $state<ToolState<DnssecCheck>>(idleState());
-  caaCheckState = $state<ToolState<CaaIssuerCheck>>(idleState());
+  // Query results are replaced as a unit. Avoid proxying each record in large responses.
+  private baseline?: DnsData;
+  dnsIssues = $state.raw<Record<string, DnsIssue>>({});
+  dnsChanges = $state.raw<ReturnType<typeof diffDns> | null>(null);
+  dnsCheckedAt = $state(0);
+  caaPolicy = $state.raw<ToolState<CaaPolicy>>(idleState());
+  dnsState = $state.raw<ToolState<DnsData>>(idleState());
+  rdapState = $state.raw<ToolState<ParsedRdapData>>(idleState());
+  emailState = $state.raw<ToolState<EmailData>>(idleState());
+  serverState = $state.raw<ToolState<ServerAnalysis>>(idleState());
+  propagationState = $state.raw<ToolState<PropagationData>>(idleState());
+  subdomainState = $state.raw<ToolState<SubdomainResult>>(idleState());
+  dkimState = $state.raw<ToolState<DkimResult>>(idleState());
+  asnState = $state.raw<ToolState<Record<string, AsnInfo>>>(idleState());
+  ptrState = $state.raw<ToolState<Record<string, string | null>>>(idleState());
+  geoState = $state.raw<ToolState<GeoInfo>>(idleState());
+  spfEvalState = $state.raw<ToolState<SpfEvaluation>>(idleState());
+  dnssecState = $state.raw<ToolState<DnssecCheck>>(idleState());
+  caaCheckState = $state.raw<ToolState<CaaIssuerCheck>>(idleState());
 
   propagationMode = $state(false);
 
-  // AbortControllers: one per query type, so a new lookup cancels the previous.
-  private aborters = new Map<string, AbortController>();
+  // One signal per tab lets related queries share requests and cancel together.
+  private loads = new Map<TabName | 'propagation', { controller: AbortController; work: Promise<unknown> }>();
 
   get isValidDomain(): boolean {
     return isValidDomain(this.domain);
-  }
-
-  get parsedDomain() {
-    return parseDomain(this.domain);
   }
 
   get rootDomain(): string {
@@ -153,58 +162,97 @@ class ExtensionState {
 
   async updateSettings(patch: Partial<Settings>) {
     this.settings = { ...this.settings, ...patch };
-    await setSettings(this.settings);
+    await setSettings($state.snapshot(this.settings));
     if ('sidePanelMode' in patch) {
       await applySidePanelMode(this.settings.sidePanelMode);
     }
   }
 
-  private looksLikeUrl(input: string): boolean {
-    return input.includes('://') || input.includes('/') || input.includes('?');
+  setDomain(input: string, tab = this.activeTab) {
+    const value = input.toLowerCase().trim().replace(/\.$/, '');
+    const host = isValidDomain(value) ? value : extractDomainFromUrl(value);
+    this.domain = host?.replace(/\.$/, '') || value;
+    this.inputDomain = this.domain;
+    this.activeTab = tab;
+    if (this.isValidDomain) {
+      this.recentSearches = saveRecentSearch(this.domain, this.recentSearches);
+      void recordLookup();
+    }
+    return this.startLookup();
   }
 
-  async setDomain(input: string, performLookup = false) {
-    let domain = input.toLowerCase().trim().replace(/\.$/, '');
-    if (this.looksLikeUrl(input) || (!isValidDomain(domain) && extractDomainFromUrl(input))) {
-      // Full URLs, but also `host:port` / `host?query` forms that aren't
-      // themselves valid domains, extract the hostname.
-      const host = extractDomainFromUrl(input);
-      if (host) domain = host.toLowerCase().replace(/\.$/, '');
-    }
-    this.domain = domain;
-    this.inputDomain = domain;
-    if (performLookup && this.isValidDomain) {
-      await this.performLookup();
-    }
-  }
-
-  async setEndpoint(endpoint: DnsEndpoint) {
+  setEndpoint(endpoint: DnsEndpoint) {
+    if (this.endpoint === endpoint) return;
     this.endpoint = endpoint;
-    await setEndpointPreference(endpoint);
+    void setEndpointPreference(endpoint);
+    return this.startLookup();
   }
 
   setActiveTab(tab: TabName) {
     this.activeTab = tab;
+    // Certificate Transparency scans require an explicit click.
+    if (tab !== 'subdomains') return this.loadTab(tab);
   }
 
-  /**
-   * Generic query runner: handles loading/error/data state, cancellation,
-   * and short-lived in-memory caching. Aborts any prior in-flight query of
-   * the same key; the signal is threaded into the core query functions so
-   * cancellation reaches the network. `force` bypasses the cache read (the
-   * Refresh buttons) while still caching the fresh result.
-   */
-  private async run<T>(
-    key: string,
-    fn: (signal: AbortSignal) => Promise<T>,
-    setter: (next: ToolState<T>) => void,
-    options: { cacheTtlMs?: number; cacheKey?: string; force?: boolean } = {}
-  ): Promise<void> {
-    // Cancel previous
-    this.aborters.get(key)?.abort();
-    this.aborters.delete(key);
+  private startLookup() {
+    this.clearResults();
+    if (!this.isValidDomain) return;
+    if (this.propagationMode) void this.loadTab('propagation');
+    const dns = this.loadTab('dns');
+    if (this.activeTab === 'dns' || this.activeTab === 'subdomains') return dns;
+    return Promise.all([dns, this.loadTab(this.activeTab)]);
+  }
 
-    // In-memory cache check
+  loadTab(tab: TabName | 'propagation', force = false) {
+    if (!this.isValidDomain) return;
+    const existing = this.loads.get(tab);
+    if (existing && !force) return existing.work;
+    existing?.controller.abort();
+
+    const controller = new AbortController();
+    const { signal } = controller;
+    let work: Promise<unknown>;
+    switch (tab) {
+      case 'dns':
+        work = this.queryDns(signal, force);
+        break;
+      case 'rdap':
+        work = Promise.all([this.queryRdap(signal, force), this.queryDnssec(signal, force)]);
+        break;
+      case 'email':
+        work = Promise.all([
+          this.queryEmail(signal, force), this.querySpfEval(signal, force), this.queryDkim(signal, force)
+        ]);
+        break;
+      case 'server':
+        work = Promise.all([this.queryServer(signal), this.queryGeo()]);
+        break;
+      case 'subdomains':
+        work = this.querySubdomains(signal, force);
+        break;
+      case 'propagation':
+        work = this.queryPropagation(signal, force);
+        break;
+    }
+    this.loads.set(tab, { controller, work });
+    return work;
+  }
+
+  async prepareExport() {
+    if (!this.isValidDomain) return false;
+    const tabs = ['dns', 'rdap', 'email', 'server'] as const;
+    const work = tabs.map((tab) => this.loadTab(tab));
+    await Promise.all(work);
+    // Discard an export superseded by a new lookup or refresh.
+    return tabs.every((tab, i) => this.loads.get(tab)?.work === work[i]);
+  }
+
+  private async run<T>(
+    signal: AbortSignal,
+    fn: () => Promise<T>,
+    setter: (next: ToolState<T>) => void,
+    options: { cacheTtlMs?: number; cacheKey?: string; force?: boolean; cacheIf?: (data: T) => boolean } = {}
+  ) {
     if (options.cacheKey && options.cacheTtlMs && !options.force) {
       const cached = cacheGet<T>(options.cacheKey, options.cacheTtlMs);
       if (cached) {
@@ -213,152 +261,153 @@ class ExtensionState {
       }
     }
 
-    const controller = new AbortController();
-    this.aborters.set(key, controller);
-
     setter(loadingState<T>());
     try {
-      const data = await fn(controller.signal);
-      if (controller.signal.aborted) return;
+      const data = await fn();
+      if (signal.aborted) return;
       setter({ loading: false, error: '', data, hasData: true });
-      if (options.cacheKey) cacheSet(options.cacheKey, data);
+      if (options.cacheKey && (options.cacheIf?.(data) ?? true)) cacheSet(options.cacheKey, data);
     } catch (error) {
-      if (controller.signal.aborted) return;
+      if (signal.aborted) return;
       setter({
         loading: false,
-        error: error instanceof Error ? error.message : `${key} query failed`,
+        error: error instanceof Error ? error.message : 'Lookup failed',
         data: null,
         hasData: false
       });
-    } finally {
-      if (this.aborters.get(key) === controller) this.aborters.delete(key);
     }
   }
 
-  cancelAll() {
-    for (const c of this.aborters.values()) c.abort();
-    this.aborters.clear();
-  }
-
-  async performLookup() {
-    if (!this.isValidDomain) return;
-    const lookupDomain = this.domain;
-
-    await addRecentSearch(this.domain);
-    this.recentSearches = await getRecentSearches();
-    // Engagement counter for the review prompt; fire and forget.
-    void recordLookup();
-
-    // Reset transient state for new domain
-    this.propagationState = idleState();
-    this.subdomainState = idleState();
-    this.dkimState = idleState();
+  private clearDnsDetails() {
+    this.caaPolicy = idleState();
     this.asnState = idleState();
+    this.ptrState = idleState();
     this.geoState = idleState();
-    this.spfEvalState = idleState();
-    this.dnssecState = idleState();
     this.caaCheckState = idleState();
-
-    const queries: Promise<void>[] = [
-      // ASN and geo depend on DNS results, so chain them, guarded against a
-      // newer lookup having superseded this one by the time DNS lands.
-      this.queryDns().then(() => {
-        if (this.domain !== lookupDomain) return;
-        this.queryAsn();
-        this.queryGeo();
-        this.queryCaaCheck();
-      }),
-      this.queryRdap(),
-      this.queryDnssec(),
-      this.queryEmail(),
-      this.querySpfEval(),
-      this.queryDkim(),
-      this.queryServer()
-    ];
-
-    if (this.propagationMode) queries.push(this.queryPropagation());
-
-    await Promise.all(queries);
   }
 
-  async queryDns(force = false) {
-    if (!this.isValidDomain) return;
-    const cacheKey = `dns:${this.domain}:${this.endpoint}`;
-    return this.run(
-      'dns',
-      (signal) => queryDns(this.domain, DEFAULT_RECORD_TYPES, undefined, this.endpoint, signal),
-      (next) => (this.dnsState = next),
-      { cacheKey, cacheTtlMs: 30_000, force }
-    );
+  private async queryDns(signal: AbortSignal, force: boolean) {
+    const previous = this.dnsState.data;
+    this.dnsChanges = null;
+    this.dnsState = loadingState();
+    const key = `dns:${this.domain}:${this.endpoint}`;
+    type Observation = { records: DnsData; checkedAt: number; expires: number; issues: Record<string, DnsIssue> };
+    const cached = !force && cacheGet<Observation>(key, 30_000);
+    let observation: Observation;
+    try {
+      if (cached && cached.expires > Date.now()) {
+        observation = cached;
+      } else {
+        const answer = await queryDnsDetailed(this.domain, DEFAULT_RECORD_TYPES, undefined, this.endpoint, signal, force);
+        if (signal.aborted) return;
+        const checkedAt = Date.now();
+        const ttl = Math.min(30, ...Object.values(answer.records).flat().map(r => r.ttl));
+        const partial = Object.values(answer.issues).some(issue => issue.status === 'unavailable');
+        observation = { ...answer, checkedAt, expires: checkedAt + (partial ? 0 : ttl * 1000) };
+        cacheSet(key, observation);
+      }
+    } catch (err) {
+      if (signal.aborted) return;
+      const error = err instanceof Error ? err.message : 'DNS lookup failed';
+      this.dnsState = { data: previous, hasData: !!previous, loading: false, error };
+      return;
+    }
+    this.clearDnsDetails();
+    const { records: data, issues, checkedAt } = observation;
+    const next = dnsSnapshot(this.baseline, data, issues);
+    if (force && this.baseline) this.dnsChanges = diffDns(this.baseline, next, issues);
+    this.baseline = next;
+    this.dnsIssues = issues;
+    this.dnsCheckedAt = checkedAt;
+    this.dnsState = { data, hasData: true, loading: false, error: '' };
+    const ips = this.publicAddresses();
+    const checks = [this.queryCaaCheck(signal, force)];
+    if (ips.length) {
+      checks.push(
+        this.run(
+          signal,
+          () => lookupPtrBatch(ips, signal, this.endpoint),
+          (next) => (this.ptrState = next),
+          { cacheKey: `ptr:${this.endpoint}:${ips.join(',')}`, cacheTtlMs: 30_000, force }
+        ),
+        this.run(
+          signal,
+          () => lookupAsnBatch(ips, signal),
+          (next) => (this.asnState = next),
+          { cacheKey: `asn:${ips.join(',')}`, cacheTtlMs: 60 * 60_000, force }
+        )
+      );
+      if (this.loads.has('server')) checks.push(this.queryGeo());
+    }
+    await Promise.all(checks);
   }
 
-  async queryRdap(force = false) {
-    if (!this.isValidDomain) return;
+  private queryRdap(signal: AbortSignal, force: boolean) {
     return this.run(
-      'rdap',
-      (signal) => queryRdap(this.domain, signal),
+      signal,
+      () => queryRdap(this.domain, signal),
       (next) => (this.rdapState = next),
       { cacheKey: `rdap:${this.domain}`, cacheTtlMs: 60_000, force }
     );
   }
 
-  async queryEmail(force = false) {
-    if (!this.isValidDomain) return;
+  private queryEmail(signal: AbortSignal, force: boolean) {
     return this.run(
-      'email',
-      (signal) => queryEmailRecords(this.domain, this.endpoint, signal),
+      signal,
+      () => queryEmailRecords(this.domain, this.endpoint, signal),
       (next) => (this.emailState = next),
-      { cacheKey: `email:${this.domain}:${this.endpoint}`, cacheTtlMs: 30_000, force }
+      { cacheKey: `email:${this.domain}:${this.endpoint}`, cacheTtlMs: 30_000, force, cacheIf: data => !data.unavailable.length }
     );
   }
 
-  async queryServer() {
-    if (!this.isValidDomain) return;
+  private queryServer(signal: AbortSignal) {
     return this.run(
-      'server',
-      (signal) => analyzeServer(this.domain, { useHttp: this.useHttpForServer, signal }),
+      signal,
+      () => analyzeServer(this.domain, { useHttp: this.useHttpForServer, signal }),
       (next) => (this.serverState = next)
     );
   }
 
-  async queryPropagation(force = false) {
-    if (!this.isValidDomain) return;
+  private queryPropagation(signal: AbortSignal, force: boolean) {
     return this.run(
-      'propagation',
-      (signal) => queryAllProviders(this.domain, undefined, signal),
+      signal,
+      () => queryAllProviders(this.domain, undefined, signal, force),
       (next) => (this.propagationState = next),
-      { cacheKey: `prop:${this.domain}`, cacheTtlMs: 30_000, force }
+      { cacheKey: `prop:${this.domain}`, cacheTtlMs: 30_000, force,
+        cacheIf: data => !data.unreachable.length && Object.values(data.issues).every(map => !Object.values(map).some(i => i.status === 'unavailable')) }
     );
   }
 
-  async querySubdomains(force = false) {
-    if (!this.isValidDomain) return;
+  private querySubdomains(signal: AbortSignal, force: boolean) {
+    const domain = this.rootDomain || this.domain;
     return this.run(
-      'subdomains',
-      // The extension queries from the user's own IP, so CertSpotter's
-      // per-IP quota is per-user, safe to race it against crt.sh.
-      (signal) =>
-        discoverSubdomains(this.rootDomain || this.domain, {
-          signal,
-          certSpotter: 'race',
-          certSpotterKey: this.settings.certSpotterKey?.trim() || undefined
-        }),
+      signal,
+      async () => {
+        let certSpotterKey = this.settings.certSpotterKey?.trim() || undefined;
+        if (certSpotterKey && location.protocol === 'moz-extension:') {
+          // Ask from the Scan click, including for keys saved before this release.
+          const allowed = await browser.permissions.request({ data_collection: ['authenticationInfo'] })
+            .catch(() => false);
+          if (!allowed) certSpotterKey = undefined;
+          signal.throwIfAborted();
+        }
+        return discoverSubdomains(domain, { signal, certSpotter: 'race', certSpotterKey });
+      },
       (next) => (this.subdomainState = next),
       // Long TTL on purpose: both CT sources are flaky and rate-limited, and
       // certificate transparency data changes on the order of days, not
       // minutes. Caching for 30 minutes keeps repeat visits off the upstreams
       // entirely. Refresh/Rescan passes force:true to bypass it.
-      { cacheKey: `subs:${this.rootDomain || this.domain}`, cacheTtlMs: 30 * 60_000, force }
+      { cacheKey: `subs:${domain}`, cacheTtlMs: 30 * 60_000, force }
     );
   }
 
-  async queryDkim(force = false) {
-    if (!this.isValidDomain) return;
+  private queryDkim(signal: AbortSignal, force: boolean) {
     return this.run(
-      'dkim',
-      (signal) => queryDkim(this.domain, this.endpoint, signal),
+      signal,
+      () => queryDkim(this.domain, this.endpoint, signal),
       (next) => (this.dkimState = next),
-      { cacheKey: `dkim:${this.domain}`, cacheTtlMs: 60_000, force }
+      { cacheKey: `dkim:${this.domain}:${this.endpoint}`, cacheTtlMs: 60_000, force, cacheIf: data => !data.failed }
     );
   }
 
@@ -367,95 +416,83 @@ class ExtensionState {
    * RFC 7208 limit of 10 makes receivers return permerror, silently failing
    * authentication, invisible without walking the include tree.
    */
-  async querySpfEval(force = false) {
-    if (!this.isValidDomain) return;
+  private querySpfEval(signal: AbortSignal, force: boolean) {
     return this.run(
-      'spf-eval',
-      (signal) => evaluateSpf(this.domain, this.endpoint, signal),
+      signal,
+      () => evaluateSpf(this.domain, this.endpoint, signal),
       (next) => (this.spfEvalState = next),
-      { cacheKey: `spf:${this.domain}:${this.endpoint}`, cacheTtlMs: 60_000, force }
+      { cacheKey: `spf:${this.domain}:${this.endpoint}`, cacheTtlMs: 30_000, force, cacheIf: data => !data.incomplete }
     );
   }
 
-  /** Whether the DNSSEC chain actually validates (not just whether it exists). */
-  async queryDnssec(force = false) {
-    if (!this.isValidDomain) return;
+  private queryDnssec(signal: AbortSignal, force: boolean) {
     return this.run(
-      'dnssec',
-      (signal) => checkDnssec(this.rootDomain || this.domain, this.endpoint, signal),
+      signal,
+      () => checkDnssec(this.domain, this.endpoint, signal),
       (next) => (this.dnssecState = next),
-      { cacheKey: `dnssec:${this.rootDomain || this.domain}`, cacheTtlMs: 60_000, force }
+      { cacheKey: `dnssec:${this.domain}:${this.endpoint}`, cacheTtlMs: 60_000, force }
     );
   }
 
-  /**
-   * Compare the CAA policy against the CA that actually issued the current
-   * certificate. Only runs when CAA records exist. Most domains have none,
-   * so this costs nothing for them.
-   */
-  async queryCaaCheck() {
+  checkParentCaa() {
+    const signal = this.loads.get('dns')?.controller.signal;
+    if (!signal || this.dnsIssues.CAA) return;
+    return this.run(signal, () => lookupCaaPolicy(this.domain, [], this.endpoint, signal),
+      next => { this.caaPolicy = next; });
+  }
+
+  private async queryCaaCheck(signal: AbortSignal, force: boolean) {
     const caa = this.dnsState.data?.CAA ?? [];
     if (caa.length === 0) {
       this.caaCheckState = idleState();
       return;
     }
-    const domain = this.rootDomain || this.domain;
+    const domain = this.domain;
     return this.run(
-      'caa-check',
-      async (signal) => {
+      signal,
+      async () => {
         // Exact-name crt.sh query (fast path), unlike subdomain discovery's
         // wildcard search.
         const cert = await fetchTlsCertificate(domain, signal).catch(() => null);
         return checkCaaAgainstIssuer(caa.map((r) => r.data), cert?.issuer ?? null);
       },
       (next) => (this.caaCheckState = next),
-      { cacheKey: `caa:${domain}`, cacheTtlMs: 5 * 60_000 }
+      { cacheKey: `caa:${this.domain}:${this.endpoint}:${JSON.stringify(caa)}`, cacheTtlMs: 5 * 60_000, force }
     );
   }
 
-  async queryAsn() {
-    const ips = [
-      ...(this.dnsState.data?.A?.map((r) => r.data) ?? []),
-      ...(this.dnsState.data?.AAAA?.map((r) => r.data) ?? [])
-    ];
-    if (ips.length === 0) {
-      this.asnState = idleState();
-      return;
-    }
-    return this.run(
-      'asn',
-      (signal) => lookupAsnBatch(ips, signal),
-      (next) => (this.asnState = next),
-      { cacheKey: `asn:${ips.join(',')}`, cacheTtlMs: 60 * 60_000 }
-    );
+  private publicAddresses() {
+    const data = this.dnsState.data;
+    const ips = [...(data?.A ?? []), ...(data?.AAAA ?? [])].map(r => r.data);
+    return [...new Set(ips)].filter(ip => !specialIpLabel(ip));
   }
 
-  async queryGeo() {
-    // One location lookup per domain: the primary (first) address is where
-    // the site actually answers from; per-IP geo would multiply ipwho.is
-    // requests for no extra insight on anycast/CDN sites.
-    const ip = this.dnsState.data?.A?.[0]?.data ?? this.dnsState.data?.AAAA?.[0]?.data;
-    if (!ip) {
-      this.geoState = idleState();
-      return;
-    }
+  private async queryGeo() {
+    const signal = this.loads.get('dns')?.controller.signal;
+    if (!signal || this.geoState.loading || this.geoState.hasData) return;
+    const [ip] = this.publicAddresses();
+    if (!ip) return;
     return this.run(
-      'geo',
-      (signal) => lookupGeo(ip, signal),
+      signal,
+      () => lookupGeo(ip, signal),
       (next) => (this.geoState = next),
       { cacheKey: `geo:${ip}`, cacheTtlMs: 60 * 60_000 }
     );
   }
 
   async clearRecent() {
-    await clearRecentSearches();
     this.recentSearches = [];
+    await clearRecentSearches();
   }
 
-  reset() {
-    this.cancelAll();
-    this.domain = '';
-    this.inputDomain = '';
+  private clearResults() {
+    for (const { controller } of this.loads.values()) controller.abort();
+    this.loads.clear();
+    this.clearDnsDetails();
+    this.baseline = undefined;
+    this.dnsIssues = {};
+    this.dnsChanges = null;
+    this.dnsCheckedAt = 0;
     this.dnsState = idleState();
     this.rdapState = idleState();
     this.emailState = idleState();
@@ -463,11 +500,14 @@ class ExtensionState {
     this.propagationState = idleState();
     this.subdomainState = idleState();
     this.dkimState = idleState();
-    this.asnState = idleState();
-    this.geoState = idleState();
     this.spfEvalState = idleState();
     this.dnssecState = idleState();
-    this.caaCheckState = idleState();
+  }
+
+  reset() {
+    this.clearResults();
+    this.domain = '';
+    this.inputDomain = '';
     this.propagationMode = false;
   }
 }

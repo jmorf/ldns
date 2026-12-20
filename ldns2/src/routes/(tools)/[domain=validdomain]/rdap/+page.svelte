@@ -1,16 +1,19 @@
 <script lang="ts">
-    import { domain } from "$lib/state.svelte";
+    import { registrationStatus, delegationLabel } from '@ldns/core/rdap-query';
+    import { getDomain } from "#lib/state.svelte.ts";
     import { onMount } from "svelte";
-    import ToolPage from "$lib/components/ToolPage.svelte";
-    import DataTable from "$lib/components/DataTable.svelte";
-    import RefreshButton from "$lib/components/RefreshButton.svelte";
-    import ShareButton from "$lib/components/ShareButton.svelte";
-    import SectionHeader from "$lib/components/SectionHeader.svelte";
-    import SEO from "$lib/components/SEO.svelte";
-    import StatStrip from "$lib/components/StatStrip.svelte";
-    import { page } from "$app/stores";
-    import FaqJsonLd from "$lib/components/FaqJsonLd.svelte";
-    import { generateRdapFaqJsonLd } from "$lib/utils/faqJsonLd";
+    import ToolPage from "#lib/components/ToolPage.svelte";
+    import DataTable from "#lib/components/DataTable.svelte";
+    import RefreshButton from "#lib/components/RefreshButton.svelte";
+    import ShareButton from "#lib/components/ShareButton.svelte";
+    import SectionHeader from "#lib/components/SectionHeader.svelte";
+    import SEO from "#lib/components/SEO.svelte";
+    import StatStrip from "#lib/components/StatStrip.svelte";
+    import { page } from "$app/state";
+    import FaqJsonLd from "#lib/components/FaqJsonLd.svelte";
+    import { generateRdapFaqJsonLd } from "#lib/utils/faqJsonLd.ts";
+
+    const domain = getDomain();
     
     // Helper functions for domain age and expiration calculations
     function calculateDomainAge(createdDate: string | undefined) {
@@ -54,23 +57,6 @@
         };
     }
     
-    // Get registrar from entities
-    function getRegistrar(entities: any[] | undefined) {
-        if (!entities || entities.length === 0) return null;
-        
-        // Look for entity with registrar role
-        const registrarEntity = entities.find((entity: any) => 
-            entity.roles?.includes('registrar') || 
-            entity.role === 'registrar'
-        );
-        
-        if (registrarEntity) {
-            return registrarEntity.name || registrarEntity.handle || 'Unknown Registrar';
-        }
-        
-        return null;
-    }
-
     // Generate FAQ JSON-LD when RDAP data is available
     const faqJsonLd = $derived(
         domain.toolState.rdap.hasData 
@@ -89,12 +75,13 @@
 
     // Handle refresh - exactly like DNS handleRefresh
     async function handleRefresh() {
-        await domain.refreshTool("rdap");
+        domain.resetToolState("rdap");
+        await lookupRdapData();
     }
 
     // Load data on mount - exactly like DNS onMount
     onMount(() => {
-        if (!domain.toolState.rdap.hasData && !domain.toolState.rdap.loading) {
+        if (domain.toolState.rdap.data?.whoisServer || (!domain.toolState.rdap.hasData && !domain.toolState.rdap.loading)) {
             lookupRdapData();
         }
     });
@@ -109,7 +96,8 @@
                   },
                   {
                       key: "Status",
-                      value: domain.toolState.rdap.data.status?.join(", ") || "N/A",
+                      value: domain.toolState.rdap.data.status?.map(status => registrationStatus(status) === status
+                          ? status : status + ' (' + registrationStatus(status) + ')').join(', ') || "N/A",
                   },
                   {
                       key: "Created",
@@ -137,11 +125,11 @@
                   },
                   {
                       key: "Registrar",
-                      value: domain.toolState.rdap.data.registrar || getRegistrar(domain.toolState.rdap.data?.entities) || "N/A",
+                      value: domain.toolState.rdap.data.registrar || "N/A",
                   },
                   {
-                      key: "DNSSEC",
-                      value: domain.toolState.rdap.data.dnssecEnabled ? "Enabled" : "Disabled",
+                      key: "DNSSEC delegation",
+                      value: delegationLabel(domain.toolState.rdap.data.dnssecEnabled),
                   },
                   {
                       key: "RDAP Server",
@@ -188,8 +176,8 @@
 </script>
 
 <SEO 
-    title="{$page.params.domain} RDAP Lookup" 
-    description="Access RDAP registration data for {$page.params.domain}. View domain registration details, nameservers, contact information, and registration history through the Registration Data Access Protocol."
+    title="{page.params.domain} RDAP Lookup"
+    description="Access RDAP registration data for {page.params.domain}. View domain registration details, nameservers, contact information, and registration history through the Registration Data Access Protocol."
 />
 
 <FaqJsonLd faqData={faqJsonLd} />
@@ -215,10 +203,11 @@
     <div class="space-y-8">
         <!-- RDAP Summary -->
         {#if domain.toolState.rdap.data}
-            {@const domainAge = calculateDomainAge(domain.toolState.rdap.data?.created)}
-            {@const expiration = calculateExpiration(domain.toolState.rdap.data?.expires)}
-            {@const registrar = getRegistrar(domain.toolState.rdap.data?.entities)}
+            {const domainAge = $derived(calculateDomainAge(domain.toolState.rdap.data?.created))}
+            {const expiration = $derived(calculateExpiration(domain.toolState.rdap.data?.expires))}
+            {const registrar = $derived(domain.toolState.rdap.data.registrar)}
             
+            <p class="text-sm text-fg-muted mb-3 break-all">Registered domain · <strong class="text-fg">{domain.toolState.rdap.data.domainName}</strong></p>
             <StatStrip
                 stats={[
                     {
@@ -244,11 +233,11 @@
                     },
                     {
                         label: 'Registrar',
-                        value: registrar || domain.toolState.rdap.data?.registrar || 'Unknown'
+                        value: registrar || 'Unknown'
                     },
                     {
-                        label: 'DNSSEC',
-                        value: domain.toolState.rdap.data?.dnssecEnabled ? 'Enabled' : 'Disabled',
+                        label: 'DNSSEC delegation',
+                        value: delegationLabel(domain.toolState.rdap.data.dnssecEnabled),
                         tone: domain.toolState.rdap.data?.dnssecEnabled ? 'ok' : undefined
                     }
                 ]}
@@ -324,7 +313,7 @@
         {/if}
 
         <!-- DNSSEC Details -->
-        {#if domain.toolState.rdap.data?.dnssecEnabled && domain.toolState.rdap.data?.dnssecData}
+        {#if domain.toolState.rdap.data?.dnssecData?.dsData?.length}
             <div class="mb-8">
                 <SectionHeader id="dnssec" title="DNSSEC Details" />
                 {#if domain.toolState.rdap.data.dnssecData.dsData && domain.toolState.rdap.data.dnssecData.dsData.length > 0}

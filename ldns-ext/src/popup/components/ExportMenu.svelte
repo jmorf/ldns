@@ -4,15 +4,21 @@
   import { extensionState } from '$lib/state/extension-state.svelte';
 
   let open = $state(false);
+  let exporting = $state(false);
   let containerEl = $state<HTMLDivElement | null>(null);
 
   function close() {
     open = false;
   }
 
-  function pickJson() {
-    downloadJson();
-    close();
+  async function pickJson() {
+    exporting = true;
+    try {
+      if (await extensionState.prepareExport()) downloadJson();
+    } finally {
+      exporting = false;
+      close();
+    }
   }
 
   function pickCsv() {
@@ -71,7 +77,7 @@
         <FileSpreadsheet class="w-3.5 h-3.5 text-fg-muted" />
         <div class="flex-1 min-w-0">
           <div class="font-medium">DNS records (CSV)</div>
-          <div class="text-[10px] text-fg-subtle">type, data, ttl</div>
+          <div class="text-[10px] text-fg-subtle">type, data, TTL, owner</div>
         </div>
       </button>
       <button
@@ -83,18 +89,19 @@
         <FileText class="w-3.5 h-3.5 text-fg-muted" />
         <div class="flex-1 min-w-0">
           <div class="font-medium">Zone file (BIND)</div>
-          <div class="text-[10px] text-fg-subtle">records as {'{domain}'}.zone</div>
+          <div class="text-[10px] text-fg-subtle">Public DNS snapshot</div>
         </div>
       </button>
       <button
         role="menuitem"
         onclick={pickJson}
+        disabled={exporting}
         class="w-full flex items-center gap-2 px-3 py-2 text-left text-xs text-fg hover:bg-surface-3 transition-colors border-t border-line"
       >
         <FileJson class="w-3.5 h-3.5 text-fg-muted" />
         <div class="flex-1 min-w-0">
-          <div class="font-medium">Full lookup (JSON)</div>
-          <div class="text-[10px] text-fg-subtle">every tab's data</div>
+          <div class="font-medium">{exporting ? 'Preparing JSON…' : 'Full lookup (JSON)'}</div>
+          <div class="text-[10px] text-fg-subtle">includes email, RDAP and server checks</div>
         </div>
       </button>
     </div>

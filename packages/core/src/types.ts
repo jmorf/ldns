@@ -1,6 +1,7 @@
 // ─── Raw API Response Types ────────────────────────────────────────
 
 export interface DnsRecord {
+  name?: string;
   data: string;
   TTL: number;
   type: number;
@@ -8,6 +9,8 @@ export interface DnsRecord {
 
 export interface DnsResponse {
   Status: number;
+  TC?: boolean;
+  Comment?: string | string[];
   Answer?: DnsRecord[];
 }
 
@@ -53,6 +56,7 @@ export interface RdapResponse {
 
 /** A single DNS record result (used across DNS, email, etc.) */
 export interface DnsRecordResult {
+  owner?: string;
   data: string;
   ttl: number;
   type: number;
@@ -81,7 +85,8 @@ export interface ParsedRdapData {
   expires: string;
   registrar: string | null;
   rdapServer: string;
-  dnssecEnabled: boolean;
+  dnssecEnabled: boolean | null;
+  whoisServer?: string;
   dnssecData: RdapResponse['secureDNS'];
 }
 
@@ -99,7 +104,10 @@ export interface SPFAnalysis {
 export interface DMARCAnalysis {
   policy: string;
   subdomainPolicy: string;
-  percentage: number;
+  /** Legacy pct tag, only when actually published. */
+  percentage?: number;
+  testing: boolean;
+  issues: string[];
   alignment: { dkim: string; spf: string };
   reportingAddresses: { aggregate: string[]; forensic: string[] };
   strictness: string;
@@ -108,17 +116,25 @@ export interface DMARCAnalysis {
 }
 
 /** Email lookup results */
-export interface EmailData {
+export interface DmarcLookup {
+  nonexistent?: boolean;
+  dmarc: DnsRecordResult[];
+  dmarcAnalysis: DMARCAnalysis | null;
+  dmarcSource?: string;
+  dmarcConflicts: string[];
+}
+
+export interface EmailData extends DmarcLookup {
   mx: DnsRecordResult[];
   spf: DnsRecordResult[];
   txt: DnsRecordResult[];
-  dmarc: DnsRecordResult[];
+  tlsRpt: DnsRecordResult[];
+  unavailable: string[];
   mtaSts: DnsRecordResult[];
   bimi: DnsRecordResult[];
   isEmailEnabled: boolean;
   provider: string;
   spfAnalysis: SPFAnalysis | null;
-  dmarcAnalysis: DMARCAnalysis | null;
 }
 
 /** Generic tool state wrapper */
@@ -143,6 +159,7 @@ export interface RecentSearch {
 
 /** Server information */
 export interface ServerInfo {
+  observedAt?: string;
   url: string;
   status: number;
   statusText: string;
@@ -199,6 +216,8 @@ export type PropagationResult = Record<DnsEndpoint, DnsData>;
 
 /** Subdomain discovery result from CT logs */
 export interface SubdomainResult {
+  source: 'crt.sh' | 'CertSpotter';
+  wildcards: string[];
   subdomains: string[];
   total: number;
   certificates: CertInfo[];
@@ -231,7 +250,7 @@ export interface DkimSelector {
   selector: string;
   raw: string;
   algorithm: string;
-  keyLength: number;
+  status: 'published' | 'invalid' | 'revoked';
   policy: string;
 }
 
@@ -240,11 +259,13 @@ export interface DkimResult {
   selectors: DkimSelector[];
   found: number;
   probed: number;
+  failed: number;
 }
 
 /** ASN / origin info for a single IP */
 export interface AsnInfo {
   ip: string;
+  origins?: number[];
   asn: number | null;
   asName: string | null;
   country: string | null;

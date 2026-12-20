@@ -22,7 +22,13 @@ export const DEFAULT_SETTINGS: Settings = {
   sidePanelMode: false
 };
 
+// Browser storage can be shared with regular windows.
+function isPrivateWindow(): boolean {
+  return globalThis.chrome?.extension?.inIncognitoContext === true;
+}
+
 export async function getRecentSearches(): Promise<RecentSearch[]> {
+  if (isPrivateWindow()) return [];
   try {
     const result = await chrome.storage.local.get(STORAGE_KEYS.RECENT_SEARCHES);
     const stored = result[STORAGE_KEYS.RECENT_SEARCHES];
@@ -38,23 +44,20 @@ export async function getRecentSearches(): Promise<RecentSearch[]> {
   }
 }
 
-export async function addRecentSearch(domain: string): Promise<void> {
-  try {
-    const searches = await getRecentSearches();
-    const filtered = searches.filter((s) => s.domain !== domain);
-    const updated = [{ domain, timestamp: Date.now() }, ...filtered].slice(0, MAX_RECENT_SEARCHES);
-    await chrome.storage.local.set({ [STORAGE_KEYS.RECENT_SEARCHES]: updated });
-  } catch {
-    /* noop */
-  }
+export function saveRecentSearch(domain: string, searches: RecentSearch[]): RecentSearch[] {
+  if (isPrivateWindow()) return [];
+  const filtered = searches.filter((s) => s.domain !== domain);
+  const updated = [{ domain, timestamp: Date.now() }, ...filtered].slice(0, MAX_RECENT_SEARCHES);
+  void chrome.storage.local.set({ [STORAGE_KEYS.RECENT_SEARCHES]: updated }).catch(() => {});
+  return updated;
 }
 
 export async function clearRecentSearches(): Promise<void> {
-  try {
-    await chrome.storage.local.remove(STORAGE_KEYS.RECENT_SEARCHES);
-  } catch {
-    /* noop */
-  }
+  if (isPrivateWindow()) return;
+  await Promise.allSettled([
+    chrome.storage.local.remove(STORAGE_KEYS.RECENT_SEARCHES),
+    sessionStorage()?.remove(SESSION_KEY)
+  ]);
 }
 
 export async function getEndpointPreference(): Promise<DnsEndpoint> {
@@ -140,6 +143,8 @@ interface CacheEntry<T> {
   at: number;
 }
 
+// A side panel can stay open for hours and see many different hosts.
+const MAX_CACHE_ENTRIES = 128;
 const memCache = new Map<string, CacheEntry<unknown>>();
 
 export function cacheGet<T>(key: string, ttlMs: number): T | null {
@@ -153,6 +158,11 @@ export function cacheGet<T>(key: string, ttlMs: number): T | null {
 }
 
 export function cacheSet<T>(key: string, value: T): void {
+  memCache.delete(key);
+  if (memCache.size >= MAX_CACHE_ENTRIES) {
+    const oldest = memCache.keys().next().value;
+    if (oldest !== undefined) memCache.delete(oldest);
+  }
   memCache.set(key, { value, at: Date.now() });
 }
 
@@ -176,6 +186,7 @@ interface SessionCache {
 }
 
 function sessionStorage(): chrome.storage.StorageArea | null {
+  if (isPrivateWindow()) return null;
   // chrome.storage.session is MV3-only; guard for older Firefox builds.
   return (chrome.storage as { session?: chrome.storage.StorageArea }).session ?? null;
 }
@@ -239,6 +250,7 @@ interface ReviewPromptState {
 
 /** Count a successful lookup; stamps the install time on first use. */
 export async function recordLookup(): Promise<void> {
+  if (isPrivateWindow()) return;
   try {
     const cur = await chrome.storage.local.get([STORAGE_KEYS.LOOKUP_COUNT, STORAGE_KEYS.INSTALLED_AT]);
     const updates: Record<string, number> = {
@@ -254,6 +266,7 @@ export async function recordLookup(): Promise<void> {
 }
 
 export async function shouldShowReviewPrompt(): Promise<boolean> {
+  if (isPrivateWindow()) return false;
   try {
     const cur = await chrome.storage.local.get([
       STORAGE_KEYS.LOOKUP_COUNT,

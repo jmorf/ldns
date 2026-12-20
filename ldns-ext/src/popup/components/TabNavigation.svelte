@@ -18,8 +18,8 @@
 
 <nav class="px-3 pt-2 pb-1.5 border-b border-line flex items-center gap-0.5">
   {#each tabs as tab}
-    {@const Icon = tab.icon}
-    {@const active = extensionState.activeTab === tab.id}
+    {const Icon = $derived(tab.icon)}
+    {const active = $derived(extensionState.activeTab === tab.id)}
     <button
       onclick={() => handleTabClick(tab.id)}
       class={cn(

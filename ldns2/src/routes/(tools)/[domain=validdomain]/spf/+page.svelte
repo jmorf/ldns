@@ -1,37 +1,40 @@
 <script lang="ts">
-    import { domain } from "$lib/state.svelte";
-    import { page } from "$app/stores";
-    import SEOToolPage from "$lib/components/SEOToolPage.svelte";
-    import SEO from "$lib/components/SEO.svelte";
-    import FaqJsonLd from "$lib/components/FaqJsonLd.svelte";
-    import RefreshButton from "$lib/components/RefreshButton.svelte";
-    import ShareButton from "$lib/components/ShareButton.svelte";
-    import CopyButton from "$lib/components/CopyButton.svelte";
-    import SPFAnalyzer from "$lib/components/SPFAnalyzer.svelte";
-    import SpfLookupBudget from "$lib/components/SpfLookupBudget.svelte";
-    import Badge from "$lib/components/ui/badge.svelte";
-    import { SPF_PAGE } from "$lib/utils/seoContent";
-    import { generateSpfFaqJsonLd } from "$lib/utils/faqJsonLd";
-    import { useToolPage } from "$lib/utils/useToolPage.svelte";
+    import { getDomain } from "#lib/state.svelte.ts";
+    import { page } from "$app/state";
+    import SEOToolPage from "#lib/components/SEOToolPage.svelte";
+    import SEO from "#lib/components/SEO.svelte";
+    import FaqJsonLd from "#lib/components/FaqJsonLd.svelte";
+    import RefreshButton from "#lib/components/RefreshButton.svelte";
+    import ShareButton from "#lib/components/ShareButton.svelte";
+    import CopyButton from "#lib/components/CopyButton.svelte";
+    import SPFAnalyzer from "#lib/components/SPFAnalyzer.svelte";
+    import SpfLookupBudget from "#lib/components/SpfLookupBudget.svelte";
+    import { isSpfRecord } from '@ldns/core/parsers';
+    import { SPF_PAGE } from "#lib/utils/seoContent.ts";
+    import { generateSpfFaqJsonLd } from "#lib/utils/faqJsonLd.ts";
+    import { useToolPage } from "#lib/utils/useToolPage.svelte.ts";
+
+    const domain = getDomain();
 
     const { handleRefresh } = useToolPage(
-        async () => { if (domain.name && domain.isValid) await domain.lookupEmailRecords(); },
-        'email'
+        () => domain.lookupDnsRecordsWithToolState("TXT"),
+        'dns'
     );
 
-    const emailData = $derived(domain.toolState.email.data);
-    const spfRecords = $derived(emailData?.spf ?? []);
+    const spfRecords = $derived(
+        domain.toolState.dns.data?.TXT?.filter(record => isSpfRecord(record.data)) ?? []
+    );
 
     const faqJsonLd = $derived(
-        domain.toolState.email.hasData
-            ? generateSpfFaqJsonLd(domain.name, emailData)
+        domain.toolState.dns.hasData && !domain.dnsIssues.TXT
+            ? generateSpfFaqJsonLd(domain.name, { spf: spfRecords })
             : null
     );
 </script>
 
 <SEO
-    title={SPF_PAGE.title($page.params.domain ?? '')}
-    description={SPF_PAGE.description($page.params.domain ?? '')}
+    title={SPF_PAGE.title(page.params.domain ?? '')}
+    description={SPF_PAGE.description(page.params.domain ?? '')}
 />
 
 <FaqJsonLd faqData={faqJsonLd} />
@@ -39,21 +42,25 @@
 <SEOToolPage
     config={SPF_PAGE}
     domainName={domain.name}
-    isLoading={domain.toolState.email.loading}
-    error={domain.toolState.email.error}
+    isLoading={domain.toolState.dns.loading}
+    error={domain.toolState.dns.error}
 >
     {#snippet actions()}
         <div class="flex gap-2">
             <ShareButton />
             <RefreshButton
                 onClick={handleRefresh}
-                loading={domain.toolState.email.loading}
+                loading={domain.toolState.dns.loading}
                 variant="secondary"
             />
         </div>
     {/snippet}
 
-    {#if spfRecords.length > 0}
+    {#if domain.dnsIssues.TXT}
+        <p class="text-warn-400 break-words">{domain.dnsIssues.TXT.message}</p>
+    {:else if spfRecords.length > 1}
+        <SPFAnalyzer txtRecords={spfRecords} />
+    {:else if spfRecords.length === 1}
         <!-- Raw SPF Record -->
         <div class="bg-surface-2 border border-line rounded-xl p-4 mb-6">
             <div class="flex items-center justify-between mb-2">
@@ -65,14 +72,14 @@
 
         <!-- Lookup budget: the most common silent SPF failure -->
         <div class="mb-6">
-            <SpfLookupBudget domain={domain.rootDomain || domain.name} hasSpf={spfRecords.length > 0} />
+            <SpfLookupBudget domain={domain.name} endpoint={domain.queryConfig.endpoint} record={spfRecords[0]?.data} />
         </div>
 
         <!-- SPF Analyzer -->
         <SPFAnalyzer txtRecords={spfRecords} />
-    {:else if domain.toolState.email.hasData}
+    {:else if domain.toolState.dns.hasData}
         <div class="bg-surface-2 border border-line rounded-xl p-6 text-center">
-            <p class="text-fg-muted">No SPF record found for {domain.name}. This domain has not configured Sender Policy Framework for email authentication.</p>
+            <p class="text-fg-muted">No SPF record returned for {domain.name}.</p>
         </div>
     {/if}
 </SEOToolPage>

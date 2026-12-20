@@ -1,5 +1,34 @@
 # Changelog
 
+## [1.9.0] - 2026-12-20
+
+### Release notes
+
+- Refresh DNS to see which records were added or removed during this session. Failed checks never count as removals.
+- Compare answers from three resolvers and see which checks failed or returned no records.
+- Check whether a domain accepts mail, review DMARC testing and DKIM revocations, and find TLS reporting policies.
+- Export more accurate zone snapshots and check a network's route authorization on demand.
+- Firefox now discloses hostname lookups and asks before using a saved CertSpotter key. Private-window lookups stay out of recent searches.
+
+### Added
+
+- DNS answers include record owners, returned CNAME chains and resolver diagnostics when available. Refresh ignores TTL countdowns and answer order.
+- Registration details explain holds and locks. IP results label special-use addresses and show multiple origin networks when available. The optional RPKI check sends a prefix and origin ASN to RIPEstat.
+- CAA checks distinguish wildcard policies and support checking parent domains on request. Subdomain results list wildcard patterns separately.
+
+### Changed
+
+- The popup starts with DNS. Opening a tool or requesting a full JSON export loads the additional results it needs. Refresh replaces older requests, and repeated checks reuse successful results.
+- Large subdomain lists render in batches. Filtering and CSV export still use the entire matching list.
+- Email checks explain SPF limits, inherited DMARC and null MX records. DKIM discovery reports the status of the selectors checked. Failure of one service leaves the other results available.
+- Firefox declares browsing activity for hostname lookups and optional authentication information for CertSpotter. The HTTP and HTTPS host access list is unchanged.
+
+### Fixed
+
+- BIND exports preserve zero TTLs, the observed SOA serial, absolute targets and record owners. External alias targets stay outside the zone. CSV exports guard against spreadsheet formulas.
+- Resolver outages and missing registry DNSSEC data no longer imply a negative answer. IP lookups skip public enrichment for private and special-use addresses.
+- Clearing recent searches also clears the saved session lookup. The settings panel explains how outgoing links and lookups work.
+
 ## [1.8.4] - 2026-08-21
 
 ### Added

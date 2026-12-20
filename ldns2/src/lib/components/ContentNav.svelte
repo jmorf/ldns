@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Menu } from 'lucide-svelte';
-  import { SiGooglechrome, SiFirefoxbrowser } from '@icons-pack/svelte-simple-icons';
+  import BrandIcon from '#lib/components/BrandIcon.svelte';
   import ThemeToggle from './ThemeToggle.svelte';
 
   let menuOpen = $state(false);
@@ -16,8 +16,8 @@
 
       <div class="hidden md:flex items-center gap-2">
         <a href="/extension" class="text-fg-muted hover:text-fg px-3 py-1.5 text-sm flex items-center gap-1.5 transition-colors">
-          <SiGooglechrome size={14} />
-          <SiFirefoxbrowser size={14} />
+          <BrandIcon name="chrome" size={14} />
+          <BrandIcon name="firefox" size={14} />
           <span>extension</span>
         </a>
         <a href="/about" class="text-fg-muted hover:text-fg px-3 py-1.5 text-sm transition-colors">about</a>
@@ -36,8 +36,8 @@
     {#if menuOpen}
       <div class="md:hidden pb-4 space-y-1">
         <a href="/extension" class="flex items-center gap-1.5 text-fg-muted hover:text-fg px-3 py-2 text-sm">
-          <SiGooglechrome size={14} />
-          <SiFirefoxbrowser size={14} />
+          <BrandIcon name="chrome" size={14} />
+          <BrandIcon name="firefox" size={14} />
           <span>extension</span>
         </a>
         <a href="/about" class="block text-fg-muted hover:text-fg px-3 py-2 text-sm">about</a>

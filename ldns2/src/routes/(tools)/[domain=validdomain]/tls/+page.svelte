@@ -1,15 +1,17 @@
 <script lang="ts">
-  import { domain } from '$lib/state.svelte';
+  import { getDomain } from '#lib/state.svelte.ts';
   import { onMount } from 'svelte';
-  import { page } from '$app/stores';
-  import { proxy, type TlsResponse, type BaseFail } from '$lib/proxy-client';
-  import SEOToolPage from '$lib/components/SEOToolPage.svelte';
-  import RefreshButton from '$lib/components/RefreshButton.svelte';
-  import ShareButton from '$lib/components/ShareButton.svelte';
-  import SkeletonRows from '$lib/components/SkeletonRows.svelte';
-  import SEO from '$lib/components/SEO.svelte';
-  import { TLS_PAGE } from '$lib/utils/seoContent';
+  import { page } from '$app/state';
+  import { proxy, type TlsResponse, type BaseFail } from '#lib/proxy-client.ts';
+  import SEOToolPage from '#lib/components/SEOToolPage.svelte';
+  import RefreshButton from '#lib/components/RefreshButton.svelte';
+  import ShareButton from '#lib/components/ShareButton.svelte';
+  import SkeletonRows from '#lib/components/SkeletonRows.svelte';
+  import SEO from '#lib/components/SEO.svelte';
+  import { TLS_PAGE } from '#lib/utils/seoContent.ts';
   import { AlertTriangle, Clock, Activity, Search } from 'lucide-svelte';
+
+  const domain = getDomain();
 
   let result = $state<TlsResponse | BaseFail | null>(null);
   let loading = $state(false);
@@ -19,7 +21,7 @@
     loading = true;
     networkError = '';
     try {
-      result = await proxy.tls(domain.name, { force });
+      result = await proxy.tls(domain.name, { force, signal: domain.signal });
     } catch (e) {
       networkError = e instanceof Error ? e.message : 'TLS lookup failed';
     } finally {
@@ -70,7 +72,7 @@
       case 'bad-gateway':
         return 'crt.sh returned a gateway error';
       case 'no-results':
-        return 'No certificate found in CT logs';
+        return 'No matching certificate returned';
       default:
         return 'TLS certificate lookup failed';
     }
@@ -78,8 +80,8 @@
 </script>
 
 <SEO
-  title="{$page.params.domain} TLS Certificate"
-  description="TLS / SSL certificate details for {$page.params.domain} from public Certificate Transparency logs."
+  title="{page.params.domain} TLS Certificate"
+  description="TLS / SSL certificate details for {page.params.domain} from public Certificate Transparency logs."
 />
 
 <SEOToolPage
@@ -96,7 +98,7 @@
   {#if loading && !result}
     <SkeletonRows rows={4} />
   {:else if failure}
-    {@const Icon = failureIcon(failure.reason)}
+    {const Icon = $derived(failureIcon(failure.reason))}
     <div class="bg-surface-2 border border-line rounded-xl p-6">
       <div class="flex items-start gap-4">
         <div class="flex-shrink-0 w-10 h-10 rounded-full bg-warn-500/15 border border-warn-500/30 flex items-center justify-center">
@@ -130,14 +132,18 @@
           For an actual TLS handshake (cipher suite, protocol version) try
           <a href="https://www.ssllabs.com/ssltest/analyze.html?d={domain.name}" target="_blank" rel="noopener noreferrer" class="text-primary-400 hover:underline">SSL Labs</a>.
           Other LDNS tools are unaffected: try
-          <a href="/{domain.name}" class="text-primary-400 hover:underline">DNS</a>,
-          <a href="/{domain.name}/server" class="text-primary-400 hover:underline">server</a>, or
-          <a href="/{domain.name}/security" class="text-primary-400 hover:underline">security</a>.
+          <a href="/{domain.name}{domain.queryConfig.search}" class="text-primary-400 hover:underline">DNS</a>,
+          <a href="/{domain.name}/server{domain.queryConfig.search}" class="text-primary-400 hover:underline">server</a>, or
+          <a href="/{domain.name}/security{domain.queryConfig.search}" class="text-primary-400 hover:underline">security</a>.
         </p>
       </div>
     </div>
   {:else if cert}
     <div class="space-y-4">
+      <p class="text-sm text-fg-muted">
+        Latest logged certificate by validity start. The server may present a different certificate.
+        {#if success?.observedAt}Checked {new Date(success.observedAt).toLocaleString()}.{/if}
+      </p>
       <div class="bg-surface border border-line rounded-xl p-5">
         <p class="text-[10px] uppercase tracking-wider text-fg-subtle">Days until expiry</p>
         <p class="text-5xl font-semibold tabular-nums {colorMap[expiryColor(cert.daysUntilExpiry)]} mt-1">
@@ -157,8 +163,8 @@
             <p class="font-mono text-fg mt-0.5">{cert.commonName}</p>
           </div>
           <div>
-            <p class="text-[10px] uppercase tracking-wider text-fg-subtle">Issued</p>
-            <p class="text-fg mt-0.5 tabular-nums">{cert.notBefore.split('T')[0]} ({cert.daysSinceIssued}d ago)</p>
+            <p class="text-[10px] uppercase tracking-wider text-fg-subtle">Valid from</p>
+            <p class="text-fg mt-0.5 tabular-nums">{cert.notBefore.split('T')[0]}</p>
           </div>
           <div>
             <p class="text-[10px] uppercase tracking-wider text-fg-subtle">CT log entry</p>

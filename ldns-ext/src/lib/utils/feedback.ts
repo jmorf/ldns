@@ -1,9 +1,8 @@
 /**
  * Bug-report / feedback deep link.
  *
- * LDNS is open source, so issues live alongside the code. The URL prefills
- * environment details the user can review and edit before submitting,
- * nothing is sent until they do.
+ * LDNS is open source, so issues live alongside the code. Opening the URL sends
+ * browser and extension versions to GitHub in the draft link.
  */
 
 export const FEEDBACK_REPO_URL = 'https://github.com/jmorf/ldns';

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { specialIpLabel } from '@ldns/core/ip';
   import CopyRow from './CopyRow.svelte';
   import type { DnsRecordResult, AsnInfo } from '@ldns/core/types';
   import { cn } from '$lib/utils/cn';
@@ -6,12 +7,14 @@
 
   interface Props {
     type: string;
+    domain: string;
     records: DnsRecordResult[];
-    ptrResults?: Record<string, string>;
+    ptrLoading?: boolean;
+    ptrResults?: Record<string, string | null>;
     asnResults?: Record<string, AsnInfo>;
   }
 
-  let { type, records, ptrResults = {}, asnResults = {} }: Props = $props();
+  let { type, domain, records, ptrLoading, ptrResults = {}, asnResults = {} }: Props = $props();
   const copied = createCopied();
 
   function formatTTL(ttl: number): string {
@@ -46,14 +49,19 @@
           label={`Copy ${type} record: ${record.data}`}
         >
           <div class="flex-1 min-w-0">
+            {#if record.owner && (record.owner !== domain || type === 'CNAME')}
+              <p class="text-[10px] text-fg-muted break-all">{record.owner}</p>
+            {/if}
             <p class="text-xs text-fg break-all font-mono">{record.data}</p>
             <p class="text-[10px] mt-0.5 flex items-center gap-2 flex-wrap">
               <span class="text-fg-subtle">TTL</span>
               <span class={cn('font-mono tnum', ttlColor(record.ttl))}>{formatTTL(record.ttl)}</span>
-              {#if (type === 'A' || type === 'AAAA') && asnResults[record.data]?.asn}
-                {@const asn = asnResults[record.data]}
+              {#if (type === 'A' || type === 'AAAA') && specialIpLabel(record.data)}
+                <span class="text-fg-muted">{specialIpLabel(record.data)}</span>
+              {:else if (type === 'A' || type === 'AAAA') && asnResults[record.data]?.asn}
+                {const asn = $derived(asnResults[record.data])}
                 <span class="text-fg-subtle">·</span>
-                <span class="font-mono text-fg-muted">AS{asn.asn}</span>
+                <span class="font-mono text-fg-muted">AS{asn.origins?.join(', AS') || asn.asn}</span>
                 {#if asn.country}
                   <span class="font-mono text-fg-subtle">{asn.country}</span>
                 {/if}
@@ -62,13 +70,13 @@
                 {/if}
               {/if}
             </p>
-            {#if (type === 'A' || type === 'AAAA') && ptrResults[record.data]}
+            {#if (type === 'A' || type === 'AAAA') && (ptrLoading || ptrResults[record.data] || ptrResults[record.data] === null)}
               <p class="text-[10px] text-fg-muted mt-0.5 font-mono">
-                {#if ptrResults[record.data] === '...'}
+                {#if ptrLoading}
                   <span class="text-fg-subtle italic">resolving PTR…</span>
                 {:else}
                   <span class="text-fg-subtle">PTR</span>
-                  <span class="ml-1">{ptrResults[record.data]}</span>
+                  <span class="ml-1">{ptrResults[record.data] ?? 'Unavailable'}</span>
                 {/if}
               </p>
             {/if}

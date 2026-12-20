@@ -1,3 +1,5 @@
+import { withTimeout } from '@ldns/core/fetch-utils';
+
 // WHOIS server lookup by TLD
 // Reference: https://www.iana.org/assignments/registrar-ids/registrar-ids.xhtml
 const WHOIS_SERVERS: Record<string, string> = {
@@ -349,59 +351,40 @@ function getTld(domain: string): string {
  */
 function getWhoisServer(domain: string): string | null {
   const tld = getTld(domain);
-  return WHOIS_SERVERS[tld] || null;
+  return Object.hasOwn(WHOIS_SERVERS, tld) ? WHOIS_SERVERS[tld] : null;
 }
 
 /**
  * Query a WHOIS server using Cloudflare's TCP socket API
  */
-async function queryWhoisTcp(server: string, domain: string): Promise<string> {
-  // Dynamic import - only available in Cloudflare Workers runtime
+async function queryWhoisTcp(server: string, domain: string, signal: AbortSignal): Promise<string> {
   const { connect } = await import('cloudflare:sockets');
+  signal.throwIfAborted();
+  const socket = connect({ hostname: server, port: 43 }, { allowHalfOpen: true });
+  const close = () => socket.close().catch(() => {});
+  signal.addEventListener('abort', close, { once: true });
+  try {
+    await socket.opened;
+    const writer = socket.writable.getWriter();
+    await writer.write(new TextEncoder().encode(`${domain}\r\n`));
+    writer.releaseLock();
 
-  const socket = connect(
-    { hostname: server, port: 43 },
-    { allowHalfOpen: true }
-  );
-
-  // Wait for connection to be established
-  await socket.opened;
-
-  const writer = socket.writable.getWriter();
-  const encoder = new TextEncoder();
-
-  // Send the domain query followed by CRLF
-  await writer.write(encoder.encode(`${domain}\r\n`));
-  // Release the writer but don't close the socket yet
-  writer.releaseLock();
-
-  // Read the response, bounded so a hostile/buggy registry can't stream an
-  // unbounded body and exhaust the Worker.
-  const MAX_WHOIS_BYTES = 256 * 1024;
-  const reader = socket.readable.getReader();
-  const decoder = new TextDecoder();
-  let response = '';
-  let total = 0;
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value?.length ?? 0;
-    response += decoder.decode(value, { stream: true });
-    if (total >= MAX_WHOIS_BYTES) {
-      try {
-        await reader.cancel();
-      } catch {
-        /* ignore */
-      }
-      break;
+    const reader = socket.readable.getReader();
+    const decoder = new TextDecoder();
+    let response = '';
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      signal.throwIfAborted();
+      if (done) return response + decoder.decode();
+      total += value.byteLength;
+      if (total > 256 * 1024) throw new Error('WHOIS response too large');
+      response += decoder.decode(value, { stream: true });
     }
+  } finally {
+    signal.removeEventListener('abort', close);
+    if (!signal.aborted) await close();
   }
-
-  // Close the socket
-  await socket.close();
-
-  return response;
 }
 
 /**
@@ -502,7 +485,7 @@ function parseWhoisResponse(raw: string, domain: string): WhoisResponse['parsed'
 /**
  * Query WHOIS data for a domain
  */
-export async function queryWhoisServer(domain: string): Promise<WhoisResponse> {
+export async function queryWhoisServer(domain: string, signal?: AbortSignal): Promise<WhoisResponse> {
   const normalizedDomain = domain.toLowerCase().trim();
   const whoisServer = getWhoisServer(normalizedDomain);
 
@@ -511,7 +494,7 @@ export async function queryWhoisServer(domain: string): Promise<WhoisResponse> {
   }
 
   try {
-    const raw = await queryWhoisTcp(whoisServer, normalizedDomain);
+    const raw = await withTimeout(signal, 10_000, timeout => queryWhoisTcp(whoisServer, normalizedDomain, timeout));
 
     if (!raw || raw.length < 50) {
       throw new Error('Empty or invalid WHOIS response');

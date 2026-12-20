@@ -1,60 +1,58 @@
 <script lang="ts">
-  import { domain } from '$lib/state.svelte';
+  import { getDomain } from '#lib/state.svelte.ts';
   import { onMount } from 'svelte';
-  import { page } from '$app/stores';
-  import { proxy, type SecurityHeadersResponse, type TlsResponse, type ProbesResponse, type HstsPreloadResponse } from '$lib/proxy-client';
-  import ToolPage from '$lib/components/ToolPage.svelte';
-  import RefreshButton from '$lib/components/RefreshButton.svelte';
-  import ShareButton from '$lib/components/ShareButton.svelte';
-  import SkeletonRows from '$lib/components/SkeletonRows.svelte';
-  import SectionHeader from '$lib/components/SectionHeader.svelte';
-  import SEO from '$lib/components/SEO.svelte';
-  import DnssecValidation from '$lib/components/DnssecValidation.svelte';
-  import CaaIssuerCheck from '$lib/components/CaaIssuerCheck.svelte';
+  import { page } from '$app/state';
+  import { proxy, type SecurityHeadersResponse, type TlsResponse, type ProbesResponse, type HstsPreloadResponse } from '#lib/proxy-client.ts';
+  import ToolPage from '#lib/components/ToolPage.svelte';
+  import RefreshButton from '#lib/components/RefreshButton.svelte';
+  import ShareButton from '#lib/components/ShareButton.svelte';
+  import SkeletonRows from '#lib/components/SkeletonRows.svelte';
+  import SectionHeader from '#lib/components/SectionHeader.svelte';
+  import SEO from '#lib/components/SEO.svelte';
+  import DnssecValidation from '#lib/components/DnssecValidation.svelte';
+  import CaaIssuerCheck from '#lib/components/CaaIssuerCheck.svelte';
+  import { lookupCaaPolicy, type CaaPolicy } from '@ldns/core/caa-check';
   import { queryDns } from '@ldns/core/dns-query';
+
+  const domain = getDomain();
 
   let securityHeaders = $state<SecurityHeadersResponse | null>(null);
   let tls = $state<TlsResponse | { ok: false; error: string } | null>(null);
   let probes = $state<ProbesResponse | null>(null);
   let hsts = $state<HstsPreloadResponse | null>(null);
-  let loading = $state(false);
-  let error = $state('');
-  // CAA records, fetched here so the policy can be compared against the CA
-  // that actually issued the certificate shown above.
-  let caaRecords = $state<string[]>([]);
+  let loading = $state(true);
+  let refresh = $state(0);
+  let policy = $state<CaaPolicy | null>(null);
 
   async function load() {
-    if (!domain.name || !domain.isValid) return;
     loading = true;
-    error = '';
-    try {
-      const [a, b, c, d, e] = await Promise.allSettled([
-        proxy.securityHeaders(domain.name),
-        proxy.tls(domain.name),
-        proxy.probes(domain.name),
-        proxy.hstsPreload(domain.name),
-        queryDns(domain.name, ['CAA'])
-      ]);
-      if (a.status === 'fulfilled') securityHeaders = a.value;
-      if (b.status === 'fulfilled') tls = b.value;
-      if (c.status === 'fulfilled') probes = c.value;
-      if (d.status === 'fulfilled') hsts = d.value;
-      caaRecords = e.status === 'fulfilled' ? (e.value.CAA ?? []).map((r) => r.data) : [];
-      if (a.status === 'rejected' && b.status === 'rejected' && c.status === 'rejected') {
-        error = 'Security checks failed';
-      }
-    } finally {
-      loading = false;
-    }
+    securityHeaders = null;
+    tls = null;
+    probes = null;
+    hsts = null;
+    policy = null;
+    const { name, signal } = domain;
+    const options = { signal, force: refresh > 0 };
+    const endpoint = domain.queryConfig.endpoint;
+    // Each section can render as soon as its own lookup finishes.
+    await Promise.allSettled([
+      proxy.securityHeaders(name, options).then(value => { securityHeaders = value; }),
+      proxy.tls(name, options).then(value => { tls = value; }),
+      proxy.probes(name, options).then(value => { probes = value; }),
+      proxy.hstsPreload(name, options).then(value => { hsts = value; }),
+      queryDns(name, ['CAA'], undefined, endpoint, signal, options.force)
+        .then(({ CAA }) => lookupCaaPolicy(CAA[0]?.owner || name, CAA.map(r => r.data), endpoint, signal, options.force))
+        .then(result => { policy = result; })
+    ]);
+    loading = false;
   }
 
   function handleRefresh() {
+    refresh += 1;
     return load();
   }
 
-  onMount(() => {
-    if (!securityHeaders) load();
-  });
+  onMount(() => { void load(); });
 
   const auditClass = {
     ok: 'bg-ok-500/15 text-ok-400 border-ok-500/30',
@@ -70,16 +68,22 @@
 </script>
 
 <SEO
-  title="{$page.params.domain} Security Information"
-  description="TLS certificate, security headers, HSTS preload status, and well-known files for {$page.params.domain}."
+  title="{page.params.domain} Security Information"
+  description="TLS certificate, security headers, HSTS preload status, and well-known files for {page.params.domain}."
 />
+
+{#snippet pending(rows: number)}
+  {#if loading}
+    <SkeletonRows {rows} />
+  {:else}
+    <p class="text-sm text-fg-muted">Lookup unavailable. Try refreshing.</p>
+  {/if}
+{/snippet}
 
 <ToolPage
   eyebrow="security · overview"
   title="{domain.name} Security"
   domainName={domain.name}
-  isLoading={loading && !securityHeaders}
-  error={error}
 >
   {#snippet actions()}
     <div class="flex gap-2">
@@ -88,16 +92,13 @@
     </div>
   {/snippet}
 
-  {#if loading && !securityHeaders}
-    <SkeletonRows rows={6} />
-  {:else}
     <div class="space-y-8">
       <!-- TLS / Certificate -->
       <div>
-        <SectionHeader id="tls-certificate" title="01, TLS Certificate" />
+        <SectionHeader id="tls-certificate" title="01, Latest logged TLS certificate" />
         <div class="bg-surface-2 border border-line rounded-xl p-5">
           {#if tls && tls.ok}
-            {@const c = tls.certificate}
+            {const c = $derived(tls.certificate)}
             <div class="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-3 text-sm">
               <div>
                 <p class="text-[10px] uppercase tracking-wider text-fg-subtle">Issuer</p>
@@ -129,14 +130,15 @@
               {/if}
               <div class="md:col-span-2 pt-3 border-t border-line">
                 <p class="text-[11px] text-fg-subtle">
-                  Cert data via <a class="text-primary-400 hover:underline" href={c.ctLogUrl} target="_blank" rel="noopener noreferrer">crt.sh CT log</a> · most recent issued certificate
+                  Cert data via <a class="text-primary-400 hover:underline" href={c.ctLogUrl} target="_blank" rel="noopener noreferrer">crt.sh CT log</a> · latest by validity start. The live server may use a different certificate.
+                  {#if tls.observedAt}Checked {new Date(tls.observedAt).toLocaleString()}.{/if}
                 </p>
               </div>
             </div>
           {:else if tls && !tls.ok}
             <p class="text-sm text-fg-muted">{tls.error}</p>
           {:else}
-            <SkeletonRows rows={3} />
+            {@render pending(3)}
           {/if}
         </div>
       </div>
@@ -144,18 +146,25 @@
       <!-- Security headers -->
       <div>
         <SectionHeader id="caa-policy" title="02, CAA Policy" />
-        <CaaIssuerCheck {caaRecords} certIssuer={tls && tls.ok ? tls.certificate.issuer : null} />
+        {#if policy}
+          <CaaIssuerCheck {policy} certIssuer={tls && tls.ok ? tls.certificate.issuer : null} />
+        {:else}
+          {@render pending(2)}
+        {/if}
       </div>
 
       <div>
         <SectionHeader id="dnssec" title="03, DNSSEC" />
-        <DnssecValidation domain={domain.rootDomain || domain.name} />
+        {#key refresh}
+          <DnssecValidation domain={domain.name} endpoint={domain.queryConfig.endpoint} />
+        {/key}
       </div>
 
       <div>
         <SectionHeader id="security-headers" title="04, Response Security Headers" />
         <div class="bg-surface-2 border border-line rounded-xl p-5">
           {#if securityHeaders}
+            <p class="text-xs text-fg-muted break-all mb-2">HTTP {securityHeaders.status} · {securityHeaders.url} {#if securityHeaders.observedAt}· Checked {new Date(securityHeaders.observedAt).toLocaleString()}{/if}</p>
             <div class="space-y-2">
               {#each securityHeaders.audit as check}
                 <div class="flex items-start justify-between gap-3 py-2 border-b border-line last:border-0">
@@ -173,7 +182,7 @@
               {/each}
             </div>
           {:else}
-            <SkeletonRows rows={4} />
+            {@render pending(4)}
           {/if}
         </div>
       </div>
@@ -189,7 +198,7 @@
                 {hsts.status ?? 'unknown'}
               </p>
             {:else}
-              <SkeletonRows rows={1} />
+              {@render pending(1)}
             {/if}
           </div>
           <a class="text-[11px] text-primary-400 hover:underline" href="https://hstspreload.org/?domain={domain.name}" target="_blank" rel="noopener noreferrer">hstspreload.org →</a>
@@ -207,13 +216,13 @@
                   <p class="font-mono text-xs text-fg">{p.path}</p>
                   <p class="text-[11px] text-fg-subtle truncate">{p.description}</p>
                 </div>
-                <span class="px-2 py-0.5 text-[10px] rounded border {p.found ? auditClass.ok : 'bg-surface-3 text-fg-subtle border-line'}">
-                  {p.found ? 'present' : 'absent'}
+                <span class="px-2 py-0.5 text-[10px] rounded border {p.status && p.status >= 200 && p.status < 300 ? auditClass.ok : 'bg-surface-3 text-fg-subtle border-line'}">
+                  {p.status === null ? 'Unavailable' : p.status === 404 ? '404 · absent' : 'HTTP ' + p.status}
                 </span>
               </a>
             {/each}
           {:else}
-            <div class="p-5"><SkeletonRows rows={3} /></div>
+            <div class="p-5">{@render pending(3)}</div>
           {/if}
         </div>
       </div>
@@ -223,9 +232,8 @@
         <SectionHeader id="email-summary" title="07: Email Authentication" />
         <div class="bg-surface-2 border border-line rounded-xl p-5 text-center">
           <p class="text-sm text-fg-muted">SPF, DMARC, DKIM, BIMI, and MTA-STS records live on the dedicated email page.</p>
-          <a href="/{domain.name}/email" class="inline-block mt-3 px-4 py-1.5 text-sm bg-primary-500/15 text-primary-400 border border-primary-500/30 rounded-lg hover:bg-primary-500/25 transition-colors">View email records →</a>
+          <a href="/{domain.name}/email{domain.queryConfig.search}" class="inline-block mt-3 px-4 py-1.5 text-sm bg-primary-500/15 text-primary-400 border border-primary-500/30 rounded-lg hover:bg-primary-500/25 transition-colors">View email records →</a>
         </div>
       </div>
     </div>
-  {/if}
 </ToolPage>

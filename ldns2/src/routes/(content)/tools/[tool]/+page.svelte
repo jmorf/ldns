@@ -1,17 +1,17 @@
 <script lang="ts">
-  import { page } from '$app/stores';
-  import DomainForm from '$lib/components/DomainForm.svelte';
-  import SEO from '$lib/components/SEO.svelte';
-  import Eyebrow from '$lib/components/Eyebrow.svelte';
-  import FaqSection from '$lib/components/FaqSection.svelte';
-  import { SEO_PAGES, PAGE_LABELS, EXISTING_PAGES, ALL_PAGE_SLUGS } from '$lib/utils/seoContent';
-  import type { SEOPageConfig } from '$lib/utils/seoContent';
-  import { jsonLdScript } from '$lib/utils/jsonLdScript';
+  import { page } from '$app/state';
+  import DomainForm from '#lib/components/DomainForm.svelte';
+  import SEO from '#lib/components/SEO.svelte';
+  import Eyebrow from '#lib/components/Eyebrow.svelte';
+  import FaqSection from '#lib/components/FaqSection.svelte';
+  import { SEO_PAGES, PAGE_LABELS, EXISTING_PAGES, ALL_PAGE_SLUGS } from '#lib/utils/seoContent.ts';
+  import type { SEOPageConfig } from '#lib/utils/seoContent.ts';
+  import { jsonLdScript } from '#lib/utils/jsonLdScript.ts';
   import { ArrowRight } from 'lucide-svelte';
 
   const domain = 'ldns.com';
 
-  const toolSlug = $derived($page.params.tool ?? '');
+  const toolSlug = $derived(page.params.tool ?? '');
   const seoConfig: SEOPageConfig | undefined = $derived(SEO_PAGES[toolSlug]);
 
   interface ToolMeta {

@@ -64,6 +64,7 @@ describe('SEO_PAGES registry', () => {
 
 describe('PAGE_LABELS', () => {
     it('has labels for all page slugs', () => {
+        expect(ALL_PAGE_SLUGS).toEqual(Object.keys(SEO_PAGES));
         for (const slug of ALL_PAGE_SLUGS) {
             expect(PAGE_LABELS[slug]).toBeDefined();
             expect(typeof PAGE_LABELS[slug].label).toBe('string');

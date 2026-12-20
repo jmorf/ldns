@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Refresh shows DNS changes in memory, preserves successful answers during partial failures and bypasses the LDNS cache for explicit server, headers and security refreshes.
+- DNS results show alias chains, resolver diagnostics and advertised HTTPS services. Comparison excludes failed checks. CSV and BIND exports preserve record ownership and types.
+- Mail checks explain null MX, SPF lookup estimates, DMARC testing and inheritance, revoked DKIM keys and SMTP TLS reporting.
+- Registration, certificate and network reports distinguish missing evidence, wildcard names, special IP addresses and multiple origin networks. RPKI checks contact RIPEstat only on request.
+- Shared lookup code deduplicates work and reduces unnecessary requests. Server handlers validate destinations and redirects, bound responses and keep failed checks out of shared caches.
+- The extension listing and privacy policy describe automatic hostname lookups, optional services and browser storage.
+
 ## [2.0.0] - 2026-04-28
 
 Major rewrite: real `/api/*` proxy endpoints, full Server + Security tab functionality, factory.ai-inspired editorial redesign, and `@ldns/core` workspace extraction.

@@ -6,7 +6,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { GET, OPTIONS } from './server/+server';
-import { gcRateLimits } from '$lib/server/ratelimit';
+import { gcRateLimits } from '#lib/server/ratelimit.ts';
 
 const fetchSpy = vi.fn();
 globalThis.fetch = fetchSpy as unknown as typeof fetch;
@@ -17,7 +17,7 @@ function makeEvent(opts: { origin?: string; ip?: string; domain?: string; http?:
   if (opts.http) u.searchParams.set('http', opts.http);
   return {
     url: u,
-    request: { headers: new Headers(opts.origin ? { origin: opts.origin } : {}) } as Request,
+    request: new Request(u, { headers: opts.origin ? { origin: opts.origin } : {} }),
     getClientAddress: () => opts.ip ?? '203.0.113.1',
     platform: undefined
   } as unknown as Parameters<typeof GET>[0];
@@ -55,7 +55,7 @@ describe('/api/server', () => {
     fetchSpy.mockReset();
     gcRateLimits();
     vi.useFakeTimers();
-    vi.setSystemTime(new Date(`2026-04-28T00:00:${Math.floor(Math.random() * 60)}Z`));
+    vi.setSystemTime(new Date('2026-04-28T00:00:00Z'));
   });
   afterEach(() => vi.useRealTimers());
 
@@ -72,7 +72,8 @@ describe('/api/server', () => {
       ok: true,
       json: async () => ({ Status: 0, Answer: [{ type: 1, data: '10.0.0.1' }] })
     });
-    await expect(GET(makeEvent({ origin: 'https://ldns.com', domain: 'attacker.example' }))).rejects.toThrow();
+    await expect(GET(makeEvent({ domain: 'example.com' }))).rejects.toMatchObject({ status: 400 });
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
   });
 
   it('returns a structured response for a public domain', async () => {
@@ -86,6 +87,34 @@ describe('/api/server', () => {
     expect(body.tech?.length).toBeGreaterThan(0); // nginx
     expect(body.altSvc?.http3).toBe(true);
     expect(body.securityHeaders?.length).toBe(6); // 6 audited headers
+    expect(fetchSpy).toHaveBeenCalledTimes(3); // A, AAAA and one HEAD
+  });
+
+  it('checks each host once and excludes redirect parameters and cookies from public data', async () => {
+    const requests: string[] = [];
+    fetchSpy.mockImplementation(async (url: string, init: RequestInit) => {
+      const { hostname, searchParams } = new URL(url);
+      if (hostname === 'cloudflare-dns.com') {
+        requests.push(searchParams.get('type') + ' ' + searchParams.get('name'));
+        return Response.json({
+          Status: 0,
+          Answer: searchParams.get('type') === 'AAAA' ? [] : [{ type: 1, data: '93.184.216.34' }]
+        });
+      }
+      requests.push(init.method + ' ' + hostname);
+      if (hostname === 'example.com') {
+        return Response.redirect('https://www.example.com/page?ref=private');
+      }
+      return new Response(null, { headers: { 'set-cookie': 'session=private', server: 'nginx' } });
+    });
+    const res = await GET(makeEvent({ domain: 'example.com' }));
+    expect(requests).toEqual([
+      'A example.com', 'AAAA example.com', 'HEAD example.com',
+      'A www.example.com', 'AAAA www.example.com', 'HEAD www.example.com'
+    ]);
+    const body = await res.json();
+    expect(body).toMatchObject({ ok: true, info: { url: 'https://www.example.com/page' } });
+    expect(JSON.stringify(body)).not.toContain('private');
   });
 
   it('attaches CORS headers for an extension origin', async () => {

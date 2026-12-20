@@ -24,17 +24,18 @@ export const MAX_RECENT_SEARCHES = 10;
 
 /** Common email provider patterns for MX record detection */
 export const EMAIL_PROVIDERS: Record<string, string[]> = {
-  'Google Workspace': ['google', 'gmail', 'aspmx'],
-  'Microsoft 365': ['outlook', 'microsoft', 'hotmail'],
-  'ProtonMail': ['protonmail', 'proton'],
-  'Mailgun': ['mailgun'],
-  'SendGrid': ['sendgrid'],
-  'FastMail': ['fastmail'],
-  'Zoho Mail': ['zoho'],
-  'Yandex Mail': ['yandex'],
-  'Mimecast': ['mimecast'],
-  'Barracuda': ['barracuda'],
-  'Symantec': ['messagelabs', 'symantec']
+  'Google Workspace': ['google.com', 'googlemail.com'],
+  'Microsoft 365': ['outlook.com', 'hotmail.com'],
+  'ProtonMail': ['protonmail.ch', 'protonmail.com'],
+  'Mailgun': ['mailgun.org'],
+  'SendGrid': ['sendgrid.net', 'sendgrid.com'],
+  'FastMail': ['fastmail.com', 'messagingengine.com'],
+  'Zoho Mail': ['zoho.com', 'zoho.eu', 'zoho.in'],
+  'Cloudflare Email': ['mx.cloudflare.net'],
+  'Yandex Mail': ['yandex.net', 'yandex.ru'],
+  'Mimecast': ['mimecast.com'],
+  'Barracuda': ['barracudanetworks.com', 'barracuda.com'],
+  'Symantec': ['messagelabs.com', 'symantec.com']
 };
 
 /** SPF include domain to provider mapping */

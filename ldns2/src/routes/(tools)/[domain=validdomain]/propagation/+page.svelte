@@ -1,77 +1,26 @@
 <script lang="ts">
-    import { domain } from "$lib/state.svelte";
-    import { page } from "$app/stores";
-    import SEOToolPage from "$lib/components/SEOToolPage.svelte";
-    import SEO from "$lib/components/SEO.svelte";
-    import RefreshButton from "$lib/components/RefreshButton.svelte";
-    import ShareButton from "$lib/components/ShareButton.svelte";
-    import { PROPAGATION_PAGE } from "$lib/utils/seoContent";
-    import { useToolPage } from "$lib/utils/useToolPage.svelte";
+    import { getDomain } from "#lib/state.svelte.ts";
+    import { page } from "$app/state";
+    import SEOToolPage from "#lib/components/SEOToolPage.svelte";
+    import SEO from "#lib/components/SEO.svelte";
+    import RefreshButton from "#lib/components/RefreshButton.svelte";
+    import ShareButton from "#lib/components/ShareButton.svelte";
+    import { PROPAGATION_PAGE } from "#lib/utils/seoContent.ts";
+    import { useToolPage } from "#lib/utils/useToolPage.svelte.ts";
+    import { compareDns, ALL_ENDPOINTS as endpoints, DNS_ENDPOINTS, RECORD_TYPE_ORDER } from '@ldns/core';
 
-    const { handleRefresh } = useToolPage(
-        async () => { if (domain.name && domain.isValid) await domain.lookupPropagation(); },
-        'propagation'
-    );
+    const domain = getDomain();
 
-    const data = $derived(domain.toolState.propagation.data);
-    const endpoints = ['cloudflare', 'google', 'dns-sb'];
-    const endpointNames: Record<string, string> = { cloudflare: 'Cloudflare', google: 'Google', 'dns-sb': 'DNS.SB' };
-    const recordTypeOrder = ['A', 'AAAA', 'CNAME', 'MX', 'TXT', 'NS', 'SOA', 'CAA'];
-
-    function getAllRecordTypes() {
-        if (!data) return [];
-        const types = new Set<string>();
-        for (const ep of endpoints) {
-            const providerData = data[ep];
-            if (providerData) {
-                for (const [type, records] of Object.entries(providerData)) {
-                    if (records && records.length > 0) types.add(type);
-                }
-            }
-        }
-        return Array.from(types).sort((a, b) => {
-            const ai = recordTypeOrder.indexOf(a);
-            const bi = recordTypeOrder.indexOf(b);
-            return (ai === -1 ? 999 : ai) - (bi === -1 ? 999 : bi);
-        });
-    }
-
-    // Resolvers return the same record in subtly different shapes:
-    //   - TXT: Cloudflare/DNS.SB wrap each string in double quotes; Google
-    //     emits the bare string. Multi-string TXT (RFC 7208) may come back
-    //     as `"a" "b"` from one resolver and `ab` from another.
-    //   - hostnames in MX/NS/CNAME/SOA/PTR: trailing dot and case differ.
-    // Normalize so cosmetic differences don't trigger a false Mismatch.
-    function normalize(type: string, value: string): string {
-        let v = value.trim();
-        if (type === 'TXT') {
-            // Strip every quoted string's surrounding quotes and concatenate
-            // adjacent strings (RFC 1035 multi-string TXT semantics).
-            v = v.replace(/"\s*"/g, '').replace(/^"|"$/g, '');
-        } else if (type === 'NS' || type === 'CNAME' || type === 'PTR' || type === 'SOA') {
-            v = v.replace(/\.$/, '').toLowerCase();
-        } else if (type === 'MX') {
-            // "10 mx.example.com." → "10 mx.example.com"
-            v = v.replace(/\.$/, '').replace(/\.\s/g, ' ').toLowerCase();
-        }
-        return v;
-    }
-
-    function hasDiscrepancy(type: string): boolean {
-        if (!data) return false;
-        const sets = endpoints.map(ep => {
-            const records = data[ep]?.[type] || [];
-            return records.map(r => normalize(type, r.data)).sort().join(',');
-        });
-        return new Set(sets).size > 1;
-    }
-
-    const allTypes = $derived(getAllRecordTypes());
+    const { handleRefresh } = useToolPage(force => domain.lookupPropagation(force), 'propagation');
+    const report = $derived(domain.toolState.propagation.data);
+    const types = $derived(RECORD_TYPE_ORDER.filter(type =>
+        endpoints.some(ep => report?.results[ep]?.[type] || report?.issues[ep]?.[type])
+    ));
 </script>
 
 <SEO
-    title={PROPAGATION_PAGE.title($page.params.domain ?? '')}
-    description={PROPAGATION_PAGE.description($page.params.domain ?? '')}
+    title={PROPAGATION_PAGE.title(page.params.domain ?? '')}
+    description={PROPAGATION_PAGE.description(page.params.domain ?? '')}
 />
 
 <SEOToolPage
@@ -91,38 +40,48 @@
         </div>
     {/snippet}
 
-    {#if data && allTypes.length > 0}
+    {#if report}
+        <div class="mb-4 flex flex-wrap gap-x-6 gap-y-1 text-xs text-fg-muted">
+            {#each report.latencies as timing}
+                <span>{DNS_ENDPOINTS[timing.endpoint].name} · {timing.ms === null ? 'Unavailable' : timing.ms + ' ms'}</span>
+            {/each}
+        </div>
         <div class="space-y-4">
-            {#each allTypes as type}
-                {@const mismatch = hasDiscrepancy(type)}
-                <div class="bg-surface-2 rounded-lg overflow-hidden border {mismatch ? 'border-warn-500/50' : 'border-line'}">
-                    <div class="px-6 py-3 bg-surface flex items-center justify-between">
-                        <span class="text-sm font-medium text-fg">{type} Records</span>
-                        {#if mismatch}
-                            <span class="text-xs font-medium text-warn-400 bg-warn-400/10 px-2 py-0.5 rounded">Mismatch</span>
-                        {/if}
+            {#each types as type}
+                {const check = $derived(compareDns(report.results, report.issues, type))}
+                <section class="bg-surface-2 rounded-lg overflow-hidden border {check.mismatch ? 'border-warn-500/50' : 'border-line'}">
+                    <div class="px-4 py-3 bg-surface flex flex-wrap gap-2 items-center justify-between">
+                        <h3 class="text-sm font-medium text-fg">{type} records</h3>
+                        <span class="text-xs {check.mismatch ? 'text-warn-400' : 'text-fg-muted'}">{check.summary}</span>
                     </div>
-                    <div class="grid grid-cols-3 divide-x divide-line">
+                    <div class="grid sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-line">
                         {#each endpoints as ep}
-                            {@const records = data[ep]?.[type] || []}
-                            <div class="p-4">
-                                <p class="text-xs text-fg-muted font-medium mb-2">{endpointNames[ep]}</p>
-                                {#if records.length > 0}
-                                    {#each records as record}
-                                        <p class="text-sm text-fg font-mono break-all leading-relaxed">{normalize(type, record.data)}</p>
-                                    {/each}
+                            {const issue = $derived(report.issues[ep]?.[type])}
+                            <div class="p-4 min-w-0">
+                                <p class="text-xs text-fg-muted mb-2">{DNS_ENDPOINTS[ep].name}</p>
+                                {#if !check.available.includes(ep)}
+                                    <p class="text-sm text-warn-400">Unavailable</p>
+                                    {#if issue}<p class="text-xs text-fg-muted break-words">{issue.message}</p>{/if}
+                                {:else if issue?.status === 'nxdomain'}
+                                    <p class="text-sm text-fg-muted break-words">{issue.message}</p>
                                 {:else}
-                                    <p class="text-sm text-fg-subtle italic">No records</p>
+                                    {#each report.results[ep]?.[type] ?? [] as record}
+                                        <div class="mb-2 last:mb-0">
+                                            {#if record.owner && record.owner !== domain.name}
+                                                <p class="text-xs text-fg-muted break-all">Owner · {record.owner}</p>
+                                            {/if}
+                                            <p class="text-sm text-fg font-mono break-all">{record.data}</p>
+                                            <p class="text-xs text-fg-muted">TTL {record.ttl}s</p>
+                                        </div>
+                                    {:else}
+                                        <p class="text-sm text-fg-subtle">No {type} records returned</p>
+                                    {/each}
                                 {/if}
                             </div>
                         {/each}
                     </div>
-                </div>
+                </section>
             {/each}
-        </div>
-    {:else if domain.toolState.propagation.hasData}
-        <div class="bg-surface-2 border border-line rounded-xl p-6 text-center">
-            <p class="text-fg-muted">No DNS records found across any provider for {domain.name}.</p>
         </div>
     {/if}
 </SEOToolPage>

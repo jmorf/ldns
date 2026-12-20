@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { HTMLAttributes } from 'svelte/elements';
-	import { cn } from '$lib/utils/cn';
+	import { cn } from '#lib/utils/cn.ts';
 	import { ChevronRight } from 'lucide-svelte';
 
 	interface BreadcrumbItem {
@@ -28,7 +28,7 @@
 					<a
 						href={item.href}
 						class="text-fg-muted hover:text-primary-400 transition-colors text-sm"
-						data-sveltekit-preload-data="off"
+						data-sveltekit-preload-data="false"
 					>
 						{item.label}
 					</a>

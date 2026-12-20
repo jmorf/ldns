@@ -4,17 +4,23 @@
  * without ripple effects.
  */
 
+import { specialIpLabel } from '@ldns/core/ip';
+import { NoRdapService, queryRdap } from '@ldns/core/rdap-query';
+import { registrationDomain } from '@ldns/core/domain-parser';
+import type { WhoisResponse } from '#lib/whois.ts';
+import { withTimeout } from '@ldns/core/fetch-utils';
 import type {
-  ServerInfo,
+  ParsedRdapData, AsnInfo, ServerInfo,
   RedirectTrace,
-  TechDetection,
-  AsnInfo
+  TechDetection
 } from '@ldns/core/types';
 import type { SecurityHeaderCheck, AltSvcInfo } from '@ldns/core/security-checks';
-import type { TlsCertificate } from '@ldns/core/tls-query';
+import { certificateDays, type TlsCertificate } from '@ldns/core/tls-query';
+import type { GeoInfo } from '@ldns/core/geo-query';
 import type { DkimResult, SubdomainResult } from '@ldns/core/types';
 
 interface BaseOk {
+  observedAt?: string;
   ok: true;
   domain: string;
 }
@@ -47,6 +53,7 @@ export interface TlsResponse extends BaseOk {
 
 export interface SecurityHeadersResponse extends BaseOk {
   url: string;
+  status: number;
   headers: Record<string, string>;
   audit: SecurityHeaderCheck[];
 }
@@ -69,36 +76,16 @@ export interface ProbesResponse extends BaseOk {
   probes: ProbeResult[];
 }
 
-export interface AsnResponse {
+export interface AsnResponse extends AsnInfo {
   ok: true;
-  ip: string;
-  asn: number | null;
-  asName: string | null;
-  country: string | null;
-  prefix: string | null;
 }
 
-export interface GeoResponseOk {
+export interface GeoResponseOk extends GeoInfo {
   ok: true;
-  ip: string;
-  country: string;
-  countryCode: string;
-  region: string;
-  city: string;
-  lat: number;
-  lon: number;
-  timezone: string | null;
-  org: string | null;
-  isp: string | null;
-  asn: number | null;
 }
 export type GeoResponse = GeoResponseOk | BaseFail;
 
-export interface SubdomainsResponse extends BaseOk {
-  subdomains: string[];
-  total: number;
-  certificates: SubdomainResult['certificates'];
-}
+export interface SubdomainsResponse extends BaseOk, SubdomainResult {}
 export type SubdomainsResult = SubdomainsResponse | BaseFail;
 
 export interface DkimResponse extends BaseOk, DkimResult {}
@@ -111,6 +98,7 @@ interface ApiOptions {
    * transient upstream failure.
    */
   force?: boolean;
+  signal?: AbortSignal;
 }
 
 async function api<T>(
@@ -120,25 +108,70 @@ async function api<T>(
 ): Promise<T> {
   const merged = opts.force ? { ...params, _: String(Date.now()) } : params;
   const qs = new URLSearchParams(merged).toString();
-  const res = await fetch(`/api/${path}?${qs}`, opts.force ? { cache: 'no-store' } : undefined);
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(text || `${path} returned ${res.status}`);
-  }
-  return (await res.json()) as T;
+  return withTimeout(opts.signal, 40_000, async signal => {
+    const res = await fetch(`/api/${path}?${qs}`, { signal, cache: opts.force ? 'no-store' : 'default' });
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw new Error(text || `${path} returned ${res.status}`);
+    }
+    const result = await res.json() as T & { ok?: boolean; observedAt?: string };
+    const observedAt = res.headers?.get('X-LDNS-Observed-At');
+    if (observedAt && result?.ok) result.observedAt = observedAt;
+    return result as T;
+  });
 }
 
 export const proxy = {
-  server: (domain: string, useHttp = false) =>
-    api<ServerResult>('server', useHttp ? { domain, http: '1' } : { domain }),
-  headers: (domain: string) => api<HeadersResponse>('headers', { domain }),
-  tls: (domain: string, opts?: ApiOptions) => api<TlsResponse | BaseFail>('tls', { domain }, opts),
-  asn: (ip: string) => api<AsnResponse>('asn', { ip }),
-  geo: (ip: string) => api<GeoResponse>('geo', { ip }),
-  securityHeaders: (domain: string) => api<SecurityHeadersResponse>('security/headers', { domain }),
-  hstsPreload: (domain: string) => api<HstsPreloadResponse>('security/hsts-preload', { domain }),
-  probes: (domain: string) => api<ProbesResponse>('security/probes', { domain }),
+  server: (domain: string, useHttp = false, opts?: ApiOptions) =>
+    api<ServerResult>('server', useHttp ? { domain, http: '1' } : { domain }, opts),
+  headers: (domain: string, opts?: ApiOptions) => api<HeadersResponse>('headers', { domain }, opts),
+  tls: async (domain: string, opts?: ApiOptions) => {
+    const result = await api<TlsResponse | BaseFail>('tls', { domain }, opts);
+    if (result.ok) Object.assign(result.certificate, certificateDays(result.certificate));
+    return result;
+  },
+  asn: (ip: string, opts?: ApiOptions) => api<AsnResponse>('asn', { ip }, opts),
+  geo: (ip: string, opts?: ApiOptions) => api<GeoResponse>('geo', { ip }, opts),
+  securityHeaders: (domain: string, opts?: ApiOptions) =>
+    api<SecurityHeadersResponse>('security/headers', { domain }, opts),
+  hstsPreload: (domain: string, opts?: ApiOptions) =>
+    api<HstsPreloadResponse>('security/hsts-preload', { domain }, opts),
+  probes: (domain: string, opts?: ApiOptions) => api<ProbesResponse>('security/probes', { domain }, opts),
   subdomains: (domain: string, opts?: ApiOptions) =>
     api<SubdomainsResult>('subdomains', { domain }, opts),
-  dkim: (domain: string) => api<DkimResponse>('dkim', { domain })
+  dkim: (domain: string, opts?: ApiOptions) => api<DkimResponse>('dkim', { domain }, opts)
 };
+
+/** Keep successes in DNS order even when individual IP lookups finish out of order. */
+export async function lookupByIp<T>(
+  ips: string[],
+  lookup: (ip: string, opts: ApiOptions) => Promise<T>,
+  signal: AbortSignal,
+  force = false
+): Promise<Record<string, T>> {
+  const unique = [...new Set(ips)].filter(ip => !specialIpLabel(ip));
+  const results = await Promise.allSettled(unique.map(ip => lookup(ip, { signal, force })));
+  const data: Record<string, T> = {};
+  results.forEach((result, index) => {
+    if (result.status === 'fulfilled') data[unique[index]] = result.value;
+  });
+  return data;
+}
+
+
+/** Only fall back to the site's WHOIS proxy when no RDAP service is listed. */
+export async function lookupRegistration(domain: string, signal?: AbortSignal): Promise<ParsedRdapData> {
+  try {
+    return await queryRdap(domain, signal);
+  } catch (error) {
+    if (!(error instanceof NoRdapService)) throw error;
+  }
+  const { parsed, whoisServer } = await api<WhoisResponse>('whois', { domain: registrationDomain(domain) }, { signal });
+  if (!parsed.registrar && !parsed.created && !parsed.expires && !parsed.nameservers.length && !parsed.status.length) {
+    throw new Error('The WHOIS server returned no recognizable registration fields.');
+  }
+  return {
+    ...parsed, created: parsed.created ?? '', expires: parsed.expires ?? '', updated: parsed.updated ?? '',
+    rdapServer: '', whoisServer, dnssecEnabled: null, dnssecData: undefined, events: [], entities: []
+  };
+}

@@ -1,129 +1,79 @@
 /**
- * Common wrapper for /api/* GET handlers: enforces origin allow-list,
- * applies per-IP rate limit, runs the user-supplied logic, standardizes
- * the JSON envelope + caching headers, and stores successful responses in
- * Cloudflare's edge cache (caches.default).
- *
- * Why we manage the edge cache ourselves: Cloudflare Workers responses
- * are NOT auto-cached by the CDN, Cache-Control headers we set are
- * honored by the browser only. Without an explicit caches.default.put
- * call, every request goes back to origin (and through to the upstream
- * service). For flaky upstreams like crt.sh, that means every retry
- * during an outage hits the upstream again.
+ * Shared /api/* GET wrapper. Check origin and rate limit even on cache hits.
+ * Cache only complete successes, without any request-specific CORS headers.
  */
-
-import { error, json } from '@sveltejs/kit';
-import type { RequestEvent } from '@sveltejs/kit';
+import { error, type RequestEvent } from '@sveltejs/kit';
 import { isAllowedOrigin, corsHeaders } from './cors';
-import { rateLimit, gcRateLimits, type Limit } from './ratelimit';
-
-type CachesGlobal = { default: Cache };
-declare const caches: CachesGlobal | undefined;
+import { rateLimit, type Limit } from './ratelimit';
+import { edgeCache, putCached } from './edge-cache';
 
 export interface HandlerOptions<TPayload> {
   /** Endpoint label used in the rate-limit key. */
   endpoint: string;
   /** Optional per-endpoint rate limit (defaults to 30/min). */
   limit?: Limit;
-  /** Cache-Control header for successful (ok:true) responses. */
-  cache?: string;
-  /**
-   * Cache-Control for ok:false structured failures. Defaults to a short
-   * window so a flaky upstream doesn't pin a cached error in the CDN
-   * for the full success TTL.
-   */
-  errorCache?: string;
-  /** The actual logic, receives parsed query params. */
+  /** Successful lookup lifetime in the browser, in seconds. */
+  browserMaxAge?: number;
+  /** Skip the cache for partial results. */
+  cacheIf?: (result: TPayload) => boolean;
+  /** Parameters affecting the response, in canonical order. */
+  cacheParams?: string[];
   run(event: RequestEvent): Promise<TPayload>;
 }
 
-const DEFAULT_SUCCESS_CACHE = 'public, max-age=300, s-maxage=86400, stale-while-revalidate=604800';
-const DEFAULT_ERROR_CACHE = 'public, max-age=30, s-maxage=300, stale-while-revalidate=600';
+const EDGE_HEADERS = { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=86400' };
 
-/**
- * Build a stable cache key from the request URL with the `_=…` retry buster
- * stripped. `?_=12345` is the proxy-client's mechanism for forcing a fresh
- * upstream fetch. We shouldn't pollute the cache with one entry per
- * timestamp, so the buster is removed from the read+write key but the
- * request itself still bypasses cache when the buster is present.
- *
- * Uses event.url (already-parsed URL) rather than event.request.url so it
- * works in both production (absolute) and the vitest harness (relative).
- */
-function buildCacheKey(eventUrl: URL): { key: Request; bustered: boolean } {
-  const url = new URL(eventUrl);
-  const bustered = url.searchParams.has('_');
-  if (bustered) url.searchParams.delete('_');
-  return {
-    key: new Request(url.toString(), { method: 'GET' }),
-    bustered
-  };
+function buildCacheKey(url: URL, params: string[]): string {
+  // Isolate the sanitized results from legacy entries keyed by the raw URL.
+  const key = new URL('/_cache/v2' + url.pathname, url.origin);
+  for (const param of params) {
+    const value = url.searchParams.get(param);
+    if (value !== null) key.searchParams.set(param, value);
+  }
+  return key.href;
 }
 
 export function createHandler<T>(opts: HandlerOptions<T>) {
+  const params = opts.cacheParams ?? ['domain'];
+  // Keep origin-specific headers in the browser, outside the shared edge entry.
+  const browserCache = `private, max-age=${opts.browserMaxAge ?? 300}`;
   return {
     GET: async (event: RequestEvent) => {
       const origin = event.request.headers.get('origin');
       if (!isAllowedOrigin(origin)) throw error(403, 'Origin not allowed');
 
       const ip = event.getClientAddress();
-      gcRateLimits();
       if (!rateLimit(`${opts.endpoint}:${ip}`, opts.limit)) {
         throw error(429, 'Too many requests. Please try again in a minute.');
       }
 
-      const cache = typeof caches !== 'undefined' ? caches.default : null;
-      const { key, bustered } = buildCacheKey(event.url);
-
-      // Read-through: serve cached success directly. Skip on retry-bust.
-      if (cache && !bustered) {
-        const hit = await cache.match(key);
+      const cache = edgeCache();
+      const key = cache && buildCacheKey(event.url, params);
+      // A forced retry bypasses the read and can still refresh the shared key.
+      if (cache && key && !event.url.searchParams.has('_')) {
+        const hit = await cache.match(key).catch(() => undefined);
         if (hit) {
-          // Re-stamp CORS headers from the actual request's Origin so the
-          // cached body works for any allowed origin (extension, ldns.com
-          // itself, dev, etc.) without fragmenting the cache by Origin.
           const headers = new Headers(hit.headers);
+          headers.set('Cache-Control', browserCache);
           for (const [k, v] of Object.entries(corsHeaders(origin))) headers.set(k, v);
           return new Response(hit.body, { status: hit.status, headers });
         }
       }
 
       const data = await opts.run(event);
-      const isFailure = (data as { ok?: boolean })?.ok === false;
-      const cacheControl = isFailure
-        ? (opts.errorCache ?? DEFAULT_ERROR_CACHE)
-        : (opts.cache ?? DEFAULT_SUCCESS_CACHE);
-
-      // Store an origin-agnostic copy in the edge cache. Don't include CORS
-      // headers in the cached body, those get re-stamped on every read.
-      // Failures are intentionally NOT cached so the user can retry when
-      // the upstream comes back without waiting for a 5-minute window.
-      // Forced retries DO populate the cache on success so the next
-      // non-bust request hits the cache instead of the upstream again.
-      if (cache && !isFailure) {
-        const cacheBody = JSON.stringify(data);
-        const cacheable = new Response(cacheBody, {
-          status: 200,
-          headers: {
-            'Content-Type': 'application/json',
-            'Cache-Control': cacheControl
-          }
-        });
-        const ctx = event.platform?.ctx;
-        if (ctx?.waitUntil) {
-          ctx.waitUntil(cache.put(key, cacheable));
-        } else {
-          // Fire-and-forget in non-platform contexts (dev / tests).
-          cache.put(key, cacheable).catch(() => {});
-        }
+      const success = (data as { ok?: boolean })?.ok !== false &&
+        !event.request.signal.aborted && (opts.cacheIf?.(data) ?? true);
+      const body = JSON.stringify(data);
+      const observed = { 'X-LDNS-Observed-At': new Date().toISOString() };
+      const headers = {
+        ...observed,
+        'Content-Type': 'application/json',
+        'Cache-Control': success ? browserCache : 'no-store'
+      };
+      if (cache && key && success) {
+        await putCached(cache, key, new Response(body, { headers: { ...EDGE_HEADERS, ...observed } }));
       }
-
-      return json(data, {
-        headers: {
-          'Cache-Control': cacheControl,
-          ...corsHeaders(origin)
-        }
-      });
+      return new Response(body, { headers: { ...headers, ...corsHeaders(origin) } });
     },
     OPTIONS: async (event: RequestEvent) => {
       const origin = event.request.headers.get('origin');

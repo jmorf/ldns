@@ -31,7 +31,7 @@ describe('discoverSubdomains', () => {
     expect(result.total).toBe(2);
   });
 
-  it('should strip wildcard entries', async () => {
+  it('keeps wildcard patterns separate from concrete names', async () => {
     mockFetch.mockResolvedValue({
       ok: true,
       json: () => Promise.resolve([
@@ -40,7 +40,7 @@ describe('discoverSubdomains', () => {
           issuer_name: 'DigiCert',
           not_before: '2024-01-01',
           not_after: '2024-04-01',
-          name_value: '*.example.com\nwww.example.com',
+          name_value: '*.example.com\n*.dev.example.com\nwww.example.com',
           common_name: '*.example.com'
         }
       ])
@@ -48,7 +48,9 @@ describe('discoverSubdomains', () => {
 
     const result = await discoverSubdomains('example.com');
 
-    // Wildcard stripped to example.com, which equals the root domain so excluded
+    expect(result.source).toBe('crt.sh');
+    expect(result.wildcards).toEqual(['*.dev.example.com', '*.example.com']);
+    expect(result.total).toBe(1);
     expect(result.subdomains).toContain('www.example.com');
     expect(result.subdomains).not.toContain('*.example.com');
   });
@@ -180,5 +182,29 @@ describe('discoverSubdomains', () => {
 
     expect(result.certificates.length).toBeLessThanOrEqual(20);
     expect(result.subdomains.length).toBe(30);
+  });
+
+  it('skips the backup when crt.sh responds quickly', async () => {
+    mockFetch.mockResolvedValue(Response.json([]));
+    await discoverSubdomains('example.com', { certSpotter: 'race' });
+    expect(mockFetch).toHaveBeenCalledOnce();
+  });
+
+  it('cancels the slower source when the backup succeeds', async () => {
+    vi.useFakeTimers();
+    try {
+      let pending: AbortSignal | undefined;
+      mockFetch.mockImplementationOnce((_url: string, { signal }: { signal: AbortSignal }) => {
+        pending = signal;
+        return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+      }).mockResolvedValueOnce(Response.json([{ id: '1', dns_names: ['mail.example.com'] }]));
+      const result = discoverSubdomains('example.com', { certSpotter: 'race' });
+      await vi.advanceTimersByTimeAsync(2500);
+      expect((await result).subdomains).toEqual(['mail.example.com']);
+      expect(pending?.aborted).toBe(true);
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

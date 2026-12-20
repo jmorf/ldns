@@ -1,7 +1,7 @@
 <script lang="ts">
     import FaqJsonLd from './FaqJsonLd.svelte';
-    import { buildFaqSchema } from '$lib/utils/faqJsonLd';
-    import type { FaqItem } from '$lib/utils/faqJsonLd';
+    import { buildFaqSchema } from '#lib/utils/faqJsonLd.ts';
+    import type { FaqItem } from '#lib/utils/faqJsonLd.ts';
     import { ChevronDown } from 'lucide-svelte';
 
     interface Props {

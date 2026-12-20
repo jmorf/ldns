@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   parseSPFRecord,
   parseDMARCRecord,
+  dmarcRequest,
   getSPFPolicyDescription,
   getDMARCPolicyDescription,
   getPolicyColor
@@ -94,9 +95,9 @@ describe('parseDMARCRecord', () => {
     expect(result.percentage).toBe(50);
   });
 
-  it('should default percentage to 100', () => {
+  it('should omit legacy percentage when absent', () => {
     const result = parseDMARCRecord('v=DMARC1; p=reject');
-    expect(result.percentage).toBe(100);
+    expect(result.percentage).toBeUndefined();
   });
 
   it('should parse alignment settings', () => {
@@ -176,4 +177,24 @@ describe('getPolicyColor', () => {
   it('should return gray for unknown policies', () => {
     expect(getPolicyColor('unknown')).toBe('gray');
   });
+});
+
+it('uses the first all and ignores redirect even when it appears earlier', () => {
+  const result = parseSPFRecord('v=spf1 redirect=example.net ALL include:later.example -all');
+  expect(result).toMatchObject({ policy: 'pass', includes: 0 });
+  expect(parseSPFRecord('v=spf1 mx redirect=example.net').policy).toBe('redirect');
+});
+
+it('applies DMARC testing to p, sp and np while keeping pct informational', () => {
+  const policy = parseDMARCRecord('v=DMARC1; p=reject; sp=quarantine; np=reject; t=y; pct=0');
+  expect(dmarcRequest(policy, false)).toBe('quarantine');
+  expect(dmarcRequest(policy, true)).toBe('none');
+  expect(dmarcRequest(policy, true, true)).toBe('quarantine');
+  expect(dmarcRequest(parseDMARCRecord('v=DMARC1; p=reject; pct=0'), false)).toBe('reject');
+});
+
+it('flags duplicate and malformed DMARC tags rather than inferring enforcement', () => {
+  const policy = parseDMARCRecord('v=DMARC1; p=none; p=reject; t=; np=bad');
+  expect(policy.issues).toHaveLength(3);
+  expect(dmarcRequest(policy, false)).toBe('unknown');
 });

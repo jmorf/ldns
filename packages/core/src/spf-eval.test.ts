@@ -115,4 +115,49 @@ describe('evaluateSpf', () => {
     const r = await evaluateSpf('example.com');
     expect(r.lookups).toBe(3);
   });
+
+  it('uses a known root and shares repeated requests while counting every include', async () => {
+    zone({ 'a.com': 'v=spf1 mx -all' });
+    const r = await evaluateSpf('example.com', 'cloudflare', undefined, 'v=spf1 include:a.com include:a.com');
+    expect(mockFetch).toHaveBeenCalledOnce();
+    expect(r.lookups).toBe(4);
+    expect(r.tree.map(node => node.children[0].term)).toEqual(['mx', 'mx']);
+  });
+
+  it('bounds concurrency and stops at the exploration budget', async () => {
+    let active = 0;
+    let peak = 0;
+    mockFetch.mockImplementation(async () => {
+      active++;
+      peak = Math.max(peak, active);
+      await Promise.resolve();
+      active--;
+      return Response.json({ Status: 0 });
+    });
+    const terms = Array.from({ length: 65 }, (_, i) => 'include:s' + i + '.com');
+    const r = await evaluateSpf('example.com', 'cloudflare', undefined, 'v=spf1 ' + terms.join(' '));
+    expect(peak).toBe(10);
+    expect(mockFetch).toHaveBeenCalledTimes(60);
+    expect(r.truncated).toBe(true);
+    expect(r.lookups).toBe(65);
+    expect(r.tree.map(n => n.term)).toEqual(terms);
+  });
+});
+
+it('skips redirect and everything after the first all without querying unreachable domains', async () => {
+  mockFetch.mockReset();
+  const result = await evaluateSpf('example.com', 'cloudflare', undefined, 'v=spf1 redirect=skip.com mx -ALL include:skip.com');
+  expect(result.lookups).toBe(1);
+  expect(mockFetch).not.toHaveBeenCalled();
+});
+
+it('flags ambiguous and unavailable branches without reporting them as empty answers', async () => {
+  mockFetch.mockReset().mockImplementation(async (url: string) => url.includes('broken.com')
+    ? Response.json({ Status: 2 })
+    : Response.json({ Status: 0, Answer: ['v=spf1 -all', 'v=spf1 ~all'].map(data => ({ type: 16, TTL: 60, data })) }));
+  await expect(evaluateSpf('example.com')).rejects.toThrow('Multiple SPF records');
+  const result = await evaluateSpf('example.com', 'google', undefined, 'v=spf1 include:ambiguous.com include:broken.com ~all');
+  expect(result.incomplete).toBe(true);
+  expect(result.voidLookups).toBe(0);
+  expect(result.tree.map(node => node.note)).toEqual(['multiple SPF records', 'lookup failed']);
 });

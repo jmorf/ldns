@@ -1,26 +1,30 @@
 <script lang="ts">
-  import { domain } from "$lib/state.svelte";
+  import { getDomain } from "#lib/state.svelte.ts";
   import { onMount } from "svelte";
-  import DnsTable from "$lib/components/DnsTable.svelte";
-  import ToolPage from "$lib/components/ToolPage.svelte";
-  import RefreshButton from "$lib/components/RefreshButton.svelte";
-  import ShareButton from "$lib/components/ShareButton.svelte";
-  import SEO from "$lib/components/SEO.svelte";
-  import EndpointSelector from "$lib/components/EndpointSelector.svelte";
-  import { page } from "$app/stores";
-  import { browser } from "$app/environment";
-  import FaqJsonLd from "$lib/components/FaqJsonLd.svelte";
-  import { generateDnsFaqJsonLd } from "$lib/utils/faqJsonLd";
-  import RelatedDomains from "$lib/components/RelatedDomains.svelte";
-  import InternalLinks from "$lib/components/InternalLinks.svelte";
-  import { ALL_PAGE_SLUGS } from "$lib/utils/seoContent";
+  import { useToolPage } from "#lib/utils/useToolPage.svelte.ts";
+  import { goto } from "$app/navigation";
+  import DnsAnswers from "#lib/components/DnsAnswers.svelte";
+  import DnsTable from "#lib/components/DnsTable.svelte";
+  import ToolPage from "#lib/components/ToolPage.svelte";
+  import RefreshButton from "#lib/components/RefreshButton.svelte";
+  import ShareButton from "#lib/components/ShareButton.svelte";
+  import SEO from "#lib/components/SEO.svelte";
+  import EndpointSelector from "#lib/components/EndpointSelector.svelte";
+  import { page } from "$app/state";
+  import FaqJsonLd from "#lib/components/FaqJsonLd.svelte";
+  import { generateDnsFaqJsonLd } from "#lib/utils/faqJsonLd.ts";
+  import RelatedDomains from "#lib/components/RelatedDomains.svelte";
+  import InternalLinks from "#lib/components/InternalLinks.svelte";
+  import { ALL_PAGE_SLUGS } from "#lib/utils/toolLinks.ts";
+
+  const domain = getDomain();
 
   // State for DNS record filtering
   let currentFilter = $state("ALL");
 
   // Generate FAQ JSON-LD when DNS data is available
   const faqJsonLd = $derived(
-    domain.toolState.dns.hasData 
+    domain.toolState.dns.hasData && !Object.keys(domain.dnsIssues).length
       ? generateDnsFaqJsonLd(domain.name, domain.toolState.dns.data)
       : null
   );
@@ -28,97 +32,37 @@
   // Handle filter changes from both micro cards and filter chips
   function handleFilterChange(newFilter: string) {
     currentFilter = newFilter;
-    // Update URL hash without triggering page reload
-    if (browser) {
-      if (newFilter === "ALL") {
-        history.replaceState(null, '', window.location.pathname);
-      } else {
-        history.replaceState(null, '', `${window.location.pathname}#${newFilter.toLowerCase()}`);
-      }
-    }
+    const url = new URL(window.location.href);
+    url.hash = newFilter === 'ALL' ? '' : newFilter.toLowerCase();
+    void goto(url, { replace: true, shallow: true, state: page.state });
   }
 
-  // Handle hash-based filtering from URL
   function handleHashNavigation() {
-    if (browser && window.location.hash) {
-      const hash = window.location.hash.substring(1).toUpperCase();
-      // List of valid record types for filtering
-      const validRecordTypes = ['A', 'AAAA', 'CNAME', 'MX', 'TXT', 'NS', 'SOA', 'SRV', 'PTR', 'CAA', 'DNSKEY', 'DS', 'RRSIG', 'NSEC', 'NSEC3', 'TLSA', 'SSHFP'];
-      
-      if (validRecordTypes.includes(hash)) {
-        currentFilter = hash;
-      }
-    }
+    const hash = window.location.hash.slice(1).toUpperCase();
+    currentFilter = hash && domain.toolState.dns.data?.[hash]?.length ? hash : 'ALL';
   }
 
-  // Look up all common record types using the new toolState method
-  async function lookupAllRecords() {
-    try {
-      await domain.lookupDnsRecordsWithToolState("ALL");
-    } catch (error) {
-      console.error("DNS lookup error:", error);
-    }
-  }
+  const { handleRefresh } = useToolPage(() => domain.lookupDnsRecordsWithToolState(), 'dns');
 
-  // Handle refresh using the new refresh system
-  async function handleRefresh() {
-    await domain.refreshTool("dns");
-  }
-
-  // Track the current domain to detect changes
-  let currentDomain = domain.name;
-  
-  // Look up DNS records when domain changes
-  $effect(() => {
-    if (domain.name && domain.name !== currentDomain) {
-      currentDomain = domain.name;
-      lookupAllRecords();
-    }
-  });
-  
-  // Automatically look up DNS records when the page loads
   onMount(() => {
-    // Handle hash navigation on initial load
-    handleHashNavigation();
-    
-    // Always fetch on mount
-    if (domain.name && domain.isValid) {
-      lookupAllRecords();
-    }
-    
-    // Listen for hash changes (browser back/forward, manual hash changes)
-    const handleHashChange = () => {
-      handleHashNavigation();
-    };
-    
-    if (browser) {
-      window.addEventListener('hashchange', handleHashChange);
-      
-      // Cleanup
-      return () => {
-        window.removeEventListener('hashchange', handleHashChange);
-      };
-    }
+    window.addEventListener('hashchange', handleHashNavigation);
+    return () => window.removeEventListener('hashchange', handleHashNavigation);
   });
 
-  // Handle hash navigation with Svelte 5 $effect
   $effect(() => {
-    // Re-run when DNS data loads to ensure hash navigation works
-    if (domain.toolState.dns.hasData && browser && window.location.hash) {
-      handleHashNavigation();
-    }
+    if (domain.toolState.dns.hasData) handleHashNavigation();
   });
 </script>
 
 <SEO 
-  title="{$page.params.domain} DNS Lookup"
-  description="DNS lookup for {$page.params.domain}. View A, AAAA, MX, TXT, NS, CNAME, SOA and other DNS record types in real time with this free DNS lookup tool."
+  title="{page.params.domain} DNS Lookup"
+  description="DNS lookup for {page.params.domain}. View A, AAAA, MX, TXT, NS, CNAME, SOA and other DNS record types in real time with this free DNS lookup tool."
 />
 
 <FaqJsonLd faqData={faqJsonLd} />
 
 <ToolPage
-  eyebrow="dns · all records"
+  eyebrow="dns · common records"
   title="{domain.name} DNS Lookup"
   domainName={domain.name}
   isLoading={domain.toolState.dns.loading}
@@ -126,7 +70,7 @@
 >
   {#snippet actions()}
     <div class="flex items-center gap-3">
-      <EndpointSelector onchange={handleRefresh} />
+      <EndpointSelector />
       <div class="flex gap-2">
         <ShareButton />
         <RefreshButton
@@ -143,24 +87,23 @@
     <!-- DNS records: the table's filter chips carry the per-type counts,
          so no separate summary block above it -->
     <div class="mb-8" id="dns-records">
-      <DnsTable
-        filterType={currentFilter}
-        onFilterChange={handleFilterChange}
-      />
+      <DnsAnswers>
+        <DnsTable filterType={currentFilter} onFilterChange={handleFilterChange} />
+      </DnsAnswers>
     </div>
 
     <!-- Related Tools Section -->
     <div class="mb-8">
       <InternalLinks
-        domain={$page.params.domain ?? ''}
+        domain={page.params.domain ?? ''}
         currentSlug="dns"
         relatedSlugs={ALL_PAGE_SLUGS}
       />
     </div>
 
     <!-- Related Domains Section -->
-    {#key $page.params.domain}
-      <RelatedDomains domain={$page.params.domain ?? ''} />
+    {#key page.params.domain}
+      <RelatedDomains domain={page.params.domain ?? ''} />
     {/key}
   {/if}
 </ToolPage>

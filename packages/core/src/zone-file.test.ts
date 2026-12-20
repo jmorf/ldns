@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import { queryDns } from './dns-query';
 import { generateZoneFile } from './zone-file';
 
 const NOW = new Date('2026-08-21T12:00:00Z');
@@ -27,7 +28,7 @@ describe('generateZoneFile', () => {
     expect(zone.indexOf('IN A ')).toBeLessThan(zone.indexOf('IN MX'));
   });
 
-  it('expands SOA with a date-based serial', () => {
+  it('keeps the reported SOA serial and TTL', () => {
     const zone = generateZoneFile(
       'example.com',
       {
@@ -42,10 +43,7 @@ describe('generateZoneFile', () => {
       NOW
     );
 
-    expect(zone).toContain('@ IN SOA ns.icann.org. noc.dns.icann.org. (');
-    expect(zone).toContain('2026082101     ; Serial');
-    expect(zone).toContain('7200        ; Refresh');
-    expect(zone).toContain('1209600        ; Expire');
+    expect(zone).toContain('@ 3600 IN SOA ns.icann.org. noc.dns.icann.org. 2024013000 7200 3600 1209600 3600');
   });
 
   it('quotes TXT data and escapes embedded quotes', () => {
@@ -63,16 +61,16 @@ describe('generateZoneFile', () => {
 
     expect(zone).toContain('@ 300 IN TXT "v=spf1 include:_spf.google.com ~all"');
     expect(zone).toContain('@ 300 IN TXT "say \\"hi\\""');
-    expect(zone).toContain('@ 300 IN TXT "already quoted"');
+    expect(zone).toContain('@ 300 IN TXT "\\"already quoted\\""');
   });
 
-  it('uses the record TTL, falling back to 3600', () => {
+  it('preserves zero TTL', () => {
     const zone = generateZoneFile(
       'example.com',
       { A: [{ data: '1.2.3.4', ttl: 0, type: 1 }] },
       NOW
     );
-    expect(zone).toContain('@ 3600 IN A 1.2.3.4');
+    expect(zone).toContain('@ 0 IN A 1.2.3.4');
   });
 
   it('includes unknown record types generically after the known ones', () => {
@@ -95,4 +93,31 @@ describe('generateZoneFile', () => {
     expect(zone).not.toContain('IN A');
     expect(zone).not.toContain('IN TXT');
   });
+});
+
+it('round trips absolute targets and omits address records from a different zone', async () => {
+  vi.stubGlobal('fetch', async (url: string) => {
+    const type = new URL(url).searchParams.get('type');
+    const Answer = type === 'A' ? [
+      { name: 'shop.example.com.', type: 5, TTL: 0, data: 'edge.example.net.' },
+      { name: 'edge.example.net.', type: 1, TTL: 300, data: '192.0.2.1' }
+    ] : [{ name: 'example.com.', type: 15, TTL: 0, data: '10 mx.example.net.' }];
+    return Response.json({ Status: 0, Answer });
+  });
+  try {
+    const zone = generateZoneFile('example.com', await queryDns('example.com', ['A', 'MX']));
+    expect(zone).toContain('shop.example.com. 0 IN CNAME edge.example.net.');
+    expect(zone).toContain('@ 0 IN MX 10 mx.example.net.');
+    expect(zone).not.toContain('192.0.2.1');
+    expect(zone).toContain('Omitted 1');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('splits long TXT strings by byte length and keeps controls in the same record', () => {
+  const zone = generateZoneFile('example.com', {
+    TXT: [{ data: 'a'.repeat(254) + 'ä\nend', type: 16, ttl: 0 }]
+  });
+  expect(zone).toContain('" "ä\\010end"');
 });

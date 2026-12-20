@@ -6,8 +6,8 @@
   import RefreshButton from './RefreshButton.svelte';
   import QuickActions from './QuickActions.svelte';
   import CopyRow from './CopyRow.svelte';
-  import { formatRdapDate } from '@ldns/core/rdap-query';
-  import { Shield, ShieldOff, ShieldAlert, Calendar, Server, Building2 } from 'lucide-svelte';
+  import { registrationStatus, delegationLabel, formatRdapDate } from '@ldns/core/rdap-query';
+  import { Shield, ShieldAlert, Calendar, Server, Building2 } from 'lucide-svelte';
   import { cn } from '$lib/utils/cn';
   import { createCopied } from '$lib/utils/copied.svelte';
 
@@ -58,22 +58,22 @@
 
 <div class="space-y-2.5">
   {#if extensionState.rdapState.loading}
-    <LoadingState message="Looking up RDAP/WHOIS data…" />
+    <LoadingState message="Looking up RDAP data…" />
   {:else if extensionState.rdapState.error}
     <ErrorState
       message={extensionState.rdapState.error}
       service="the domain registry"
-      onRetry={() => extensionState.queryRdap(true)}
+      onRetry={() => extensionState.loadTab('rdap', true)}
     />
   {:else if data}
     <div class="flex justify-end">
-      <RefreshButton onClick={() => extensionState.queryRdap(true)} loading={extensionState.rdapState.loading} />
+      <RefreshButton onClick={() => extensionState.loadTab('rdap', true)} loading={extensionState.rdapState.loading} />
     </div>
     {#if dnssec?.status === 'bogus'}
       <div class="rounded-xl p-3 border bg-bad-500/10 border-bad-500/30">
         <div class="flex items-center gap-1.5 mb-1">
           <ShieldAlert class="w-3.5 h-3.5 text-bad-400" />
-          <h3 class="section-title !text-bad-400">DNSSEC broken</h3>
+          <h3 class="section-title !text-bad-400">DNSSEC validation failed</h3>
         </div>
         <p class="text-[10px] text-fg-muted leading-relaxed">{dnssec.explanation}</p>
       </div>
@@ -82,50 +82,31 @@
     <!-- Domain & Status -->
     <div class="card fade-in-up">
       <div class="flex items-center justify-between mb-1.5">
-        <h3 class="section-title">Domain</h3>
-        <div class="flex items-center gap-1">
-          <!-- Validation verdict beats "is it signed": a bogus chain makes
-               the domain unreachable for validating resolvers. -->
-          {#if dnssec?.status === 'bogus'}
-            <span class="flex items-center gap-1 text-[10px] text-bad-400 font-semibold" title={dnssec.explanation}>
-              <ShieldAlert class="w-3 h-3" />
-              DNSSEC broken
-            </span>
-          {:else if dnssec?.status === 'secure'}
-            <span class="flex items-center gap-1 text-[10px] text-ok-400" title={dnssec.explanation}>
-              <Shield class="w-3 h-3" />
-              DNSSEC valid
-            </span>
-          {:else if data.dnssecEnabled}
-            <span class="flex items-center gap-1 text-[10px] text-ok-400">
-              <Shield class="w-3 h-3" />
-              DNSSEC
-            </span>
-          {:else}
-            <span class="flex items-center gap-1 text-[10px] text-fg-subtle" title={dnssec?.explanation}>
-              <ShieldOff class="w-3 h-3" />
-              No DNSSEC
-            </span>
-          {/if}
-        </div>
+        <h3 class="section-title">Registered domain</h3>
+        <span class="text-[10px] text-fg-muted">Delegation · {delegationLabel(data.dnssecEnabled)}</span>
       </div>
       <p class="text-sm text-fg font-mono">{data.domainName}</p>
+      <p class="text-[10px] text-fg-muted break-all">RDAP · {data.rdapServer}</p>
+      {#if dnssec}
+        <p class="text-[11px] text-fg-muted mt-1" title={dnssec.explanation}>
+          DNSSEC · {dnssec.domain} via {dnssec.resolver} ·
+          {dnssec.status === 'secure' ? 'Authenticated' : dnssec.status === 'insecure' ? 'Not authenticated' :
+           dnssec.status === 'bogus' ? 'Validation failed' : dnssec.status === 'nxdomain' ? 'NXDOMAIN' : 'Unavailable'}
+        </p>
+      {/if}
       {#if data.status.length > 0}
         <div class="flex flex-wrap gap-1 mt-2">
-          {#each data.status.slice(0, 4) as status}
-            <span class="px-1.5 py-0.5 text-[10px] bg-surface-3 text-fg-muted rounded-md">{status}</span>
+          {#each data.status as status}
+            <span title={status} class="px-1.5 py-0.5 text-[10px] bg-surface-3 text-fg-muted rounded-md">{registrationStatus(status)}</span>
           {/each}
-          {#if data.status.length > 4}
-            <span class="px-1.5 py-0.5 text-[10px] bg-surface-3 text-fg-subtle rounded-md">+{data.status.length - 4}</span>
-          {/if}
         </div>
       {/if}
     </div>
 
     <!-- Age & Expiry -->
     {#if data.created || data.expires}
-      {@const age = getDomainAge(data.created)}
-      {@const daysLeft = getDaysUntilExpiry(data.expires)}
+      {const age = $derived(getDomainAge(data.created))}
+      {const daysLeft = $derived(getDaysUntilExpiry(data.expires))}
       <div class={cn('rounded-xl p-3 border flex items-center justify-between', getExpiryBgColor(daysLeft))}>
         {#if age}
           <div>
@@ -182,7 +163,7 @@
       <div class="card">
         <div class="flex items-center gap-1.5 mb-2">
           <Shield class="w-3.5 h-3.5 text-ok-400" />
-          <h3 class="section-title">DNSSEC Chain</h3>
+          <h3 class="section-title">Registry DS records</h3>
         </div>
         <div class="space-y-1">
           {#each data.dnssecData.dsData as ds}
@@ -214,7 +195,7 @@
       </div>
     {/if}
   {:else}
-    <EmptyState title="RDAP / WHOIS data" hint="Look up a domain to see registration details." />
+    <EmptyState title="RDAP data" hint="Look up a domain to see registration details." />
   {/if}
 
   {#if data}

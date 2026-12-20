@@ -1,19 +1,22 @@
 <script lang="ts">
-    import { domain } from "$lib/state.svelte";
-    import { page } from "$app/stores";
-    import SEOToolPage from "$lib/components/SEOToolPage.svelte";
-    import SEO from "$lib/components/SEO.svelte";
-    import FaqJsonLd from "$lib/components/FaqJsonLd.svelte";
-    import RefreshButton from "$lib/components/RefreshButton.svelte";
-    import ShareButton from "$lib/components/ShareButton.svelte";
-    import CopyButton from "$lib/components/CopyButton.svelte";
-    import Badge from "$lib/components/Badge.svelte";
-    import { TXT_PAGE } from "$lib/utils/seoContent";
-    import { generateTxtFaqJsonLd } from "$lib/utils/faqJsonLd";
-    import { useToolPage } from "$lib/utils/useToolPage.svelte";
+    import DnsAnswers from '#lib/components/DnsAnswers.svelte';
+    import { getDomain } from "#lib/state.svelte.ts";
+    import { page } from "$app/state";
+    import SEOToolPage from "#lib/components/SEOToolPage.svelte";
+    import SEO from "#lib/components/SEO.svelte";
+    import FaqJsonLd from "#lib/components/FaqJsonLd.svelte";
+    import RefreshButton from "#lib/components/RefreshButton.svelte";
+    import ShareButton from "#lib/components/ShareButton.svelte";
+    import CopyButton from "#lib/components/CopyButton.svelte";
+    import Badge from "#lib/components/Badge.svelte";
+    import { TXT_PAGE } from "#lib/utils/seoContent.ts";
+    import { generateTxtFaqJsonLd } from "#lib/utils/faqJsonLd.ts";
+    import { useToolPage } from "#lib/utils/useToolPage.svelte.ts";
+
+    const domain = getDomain();
 
     const { handleRefresh } = useToolPage(
-        async () => { if (domain.name && domain.isValid) await domain.lookupDnsRecordsWithToolState("TXT"); },
+        () => domain.lookupDnsRecordsWithToolState("TXT"),
         'dns'
     );
 
@@ -22,7 +25,7 @@
     );
 
     const faqJsonLd = $derived(
-        domain.toolState.dns.hasData
+        domain.toolState.dns.hasData && !Object.keys(domain.dnsIssues).length
             ? generateTxtFaqJsonLd(domain.name, txtRecords)
             : null
     );
@@ -52,8 +55,8 @@
 </script>
 
 <SEO
-    title={TXT_PAGE.title($page.params.domain ?? '')}
-    description={TXT_PAGE.description($page.params.domain ?? '')}
+    title={TXT_PAGE.title(page.params.domain ?? '')}
+    description={TXT_PAGE.description(page.params.domain ?? '')}
 />
 
 <FaqJsonLd faqData={faqJsonLd} />
@@ -75,25 +78,27 @@
         </div>
     {/snippet}
 
-    {#if txtRecords.length > 0}
-        <div class="space-y-3">
-            {#each txtRecords as record}
-                {@const txtType = getTxtType(record.data)}
-                <div class="bg-surface-2 border border-line rounded-xl p-4">
-                    <div class="flex items-center justify-between mb-2">
-                        <Badge text={txtType} color={getBadgeColor(txtType)} size="sm" />
-                        <div class="flex items-center gap-2">
-                            <span class="text-xs text-fg-muted font-mono">TTL: {record.ttl}s</span>
-                            <CopyButton text={record.data} size="sm" variant="compact" />
-                        </div>
-                    </div>
-                    <p class="text-fg font-mono text-sm break-all">{record.data}</p>
-                </div>
-            {/each}
-        </div>
-    {:else if domain.toolState.dns.hasData}
-        <div class="bg-surface-2 border border-line rounded-xl p-6 text-center">
-            <p class="text-fg-muted">No TXT records found for {domain.name}.</p>
-        </div>
-    {/if}
+    <DnsAnswers>
+      {#if txtRecords.length > 0}
+          <div class="space-y-3">
+              {#each txtRecords as record}
+                  {const txtType = $derived(getTxtType(record.data))}
+                  <div class="bg-surface-2 border border-line rounded-xl p-4">
+                      <div class="flex items-center justify-between mb-2">
+                          <Badge text={txtType} color={getBadgeColor(txtType)} size="sm" />
+                          <div class="flex items-center gap-2">
+                              <span class="text-xs text-fg-muted font-mono">TTL: {record.ttl}s</span>
+                              <CopyButton text={record.data} size="sm" variant="compact" />
+                          </div>
+                      </div>
+                      <p class="text-fg font-mono text-sm break-all">{record.data}</p>
+                  </div>
+              {/each}
+          </div>
+      {:else if domain.toolState.dns.hasData}
+          <div class="bg-surface-2 border border-line rounded-xl p-6 text-center">
+              <p class="text-fg-muted">No TXT records found for {domain.name}.</p>
+          </div>
+      {/if}
+    </DnsAnswers>
 </SEOToolPage>

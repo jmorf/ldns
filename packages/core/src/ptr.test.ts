@@ -58,4 +58,13 @@ describe('lookupPtrBatch', () => {
     const result = await lookupPtrBatch(['not-an-ip']);
     expect(result['not-an-ip']).toBe('');
   });
+
+  it('skips malformed addresses and shares duplicate PTR lookups', async () => {
+    mockFetch.mockResolvedValue(Response.json({ Status: 0 }));
+    const signal = new AbortController().signal;
+    await lookupPtrBatch(['1.2.3.4', '1.2.3.4', '300.1.1.1', '::::', '1:2:3:4:5:6:7:8:9'], signal);
+    expect(mockFetch).toHaveBeenCalledOnce();
+    expect(isIPv6('::ffff:1.2.3.4')).toBe(true);
+    expect(reverseIPv6('::ffff:1.2.3.4')).toEqual(reverseIPv6('::ffff:102:304'));
+  });
 });

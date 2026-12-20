@@ -5,7 +5,7 @@ describe('rateLimit', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(0);
-    gcRateLimits();
+    gcRateLimits(Infinity);
   });
   afterEach(() => vi.useRealTimers());
 
@@ -41,11 +41,25 @@ describe('rateLimit', () => {
     expect(rateLimit('low', limit)).toBe(false);
   });
 
-  it('gcRateLimits drops expired entries', () => {
-    rateLimit('expiring');
-    vi.advanceTimersByTime(61_000);
-    gcRateLimits();
-    // After GC + advance, the new request starts a fresh window
-    expect(rateLimit('expiring')).toBe(true);
+  it('expires keys in creation order without resetting later windows', () => {
+    const limit = { requestsPerMinute: 1 };
+    expect(rateLimit('first', limit)).toBe(true);
+    vi.advanceTimersByTime(10_000);
+    expect(rateLimit('second', limit)).toBe(true);
+    vi.advanceTimersByTime(50_000);
+    expect(rateLimit('first', limit)).toBe(true);
+    expect(rateLimit('second', limit)).toBe(false);
+    vi.advanceTimersByTime(10_000);
+    expect(rateLimit('second', limit)).toBe(true);
+    expect(rateLimit('first', limit)).toBe(false);
+  });
+
+  it('bounds memory and preserves live counters until a window expires', () => {
+    const limit = { requestsPerMinute: 1 };
+    for (let i = 0; i < 50_000; i++) rateLimit('key:' + i, limit);
+    expect(rateLimit('overflow', limit)).toBe(false);
+    expect(rateLimit('key:0', limit)).toBe(false);
+    vi.advanceTimersByTime(60_000);
+    expect(rateLimit('overflow', limit)).toBe(true);
   });
 });

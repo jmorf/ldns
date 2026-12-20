@@ -3,7 +3,7 @@
  * plus two small network probes (security.txt/robots.txt existence and
  * HSTS-preload status).
  */
-import { fetchWithTimeout } from './fetch-utils';
+import { fetchJson, fetchWithTimeout } from './fetch-utils';
 
 export interface SecurityHeaderCheck {
   key: string;
@@ -30,7 +30,7 @@ function evaluateHeader(key: string, value: string | undefined): SecurityHeaderC
   }
   // Specific quality checks
   if (key === 'strict-transport-security') {
-    const m = /max-age=(\d+)/i.exec(value);
+    const m = /(?:^|;)\s*max-age\s*=\s*(\d+)\s*(?:;|$)/i.exec(value);
     const maxAge = m ? parseInt(m[1], 10) : 0;
     if (maxAge < 60 * 60 * 24 * 180) {
       return { key, label: meta.label, present: true, value, level: 'warn', hint: 'max-age below 180d' };
@@ -38,7 +38,7 @@ function evaluateHeader(key: string, value: string | undefined): SecurityHeaderC
     return { key, label: meta.label, present: true, value, level: 'ok', hint: 'OK' };
   }
   if (key === 'x-content-type-options') {
-    return value.toLowerCase().includes('nosniff')
+    return value.trim().toLowerCase() === 'nosniff'
       ? { key, label: meta.label, present: true, value, level: 'ok', hint: 'OK' }
       : { key, label: meta.label, present: true, value, level: 'warn', hint: 'Not nosniff' };
   }
@@ -60,15 +60,13 @@ export function detectAltSvc(headers: Record<string, string>): AltSvcInfo {
   return { http3: /\bh3\b/i.test(raw), raw };
 }
 
-/**
- * Probe an URL with a HEAD request, returning whether it exists (2xx or 3xx).
- */
-export async function probeExists(url: string, timeoutMs = 6000, signal?: AbortSignal): Promise<boolean> {
+// A HEAD response only establishes an HTTP status, not the file's contents.
+export async function probeStatus(url: string, signal?: AbortSignal): Promise<number | null> {
   try {
-    const res = await fetchWithTimeout(url, { method: 'HEAD', redirect: 'follow', signal }, timeoutMs);
-    return res.ok;
+    const res = await fetchWithTimeout(url, { method: 'HEAD', redirect: 'manual', credentials: 'omit', cache: 'no-store', signal }, 6000);
+    return res.status || null;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -78,14 +76,12 @@ export async function probeExists(url: string, timeoutMs = 6000, signal?: AbortS
  */
 export async function checkHstsPreload(domain: string, signal?: AbortSignal): Promise<string | null> {
   try {
-    const res = await fetchWithTimeout(
+    const { data } = await fetchJson<{ status?: string }>(
       `https://hstspreload.org/api/v2/status?domain=${encodeURIComponent(domain)}`,
       { signal },
       6000
     );
-    if (!res.ok) return null;
-    const json = (await res.json()) as { status?: string };
-    return json.status ?? null;
+    return data?.status ?? null;
   } catch {
     return null;
   }

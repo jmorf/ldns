@@ -1,21 +1,5 @@
-/**
- * Cross-check a domain's CAA policy against the CA that actually issued its
- * certificate.
- *
- * CAA records say which CAs are *allowed* to issue for a domain. Certificate
- * Transparency says who *did*. We already fetch both, so comparing them is
- * free (no extra network requests), and it surfaces two real problems:
- *
- *   1. CAA that doesn't cover your actual issuer. Issuance works today
- *      (the CA checked CAA at issuance and something matched, or the record
- *      changed since), but your next renewal can fail: often silently, at
- *      3am, via an automated ACME client.
- *   2. CAA that is narrower than you think, e.g. allowing `letsencrypt.org`
- *      while your cert comes from a CDN's own CA.
- *
- * A domain with no CAA records allows any CA: worth flagging as a hardening
- * opportunity, not an error.
- */
+import type { DnsEndpoint } from './types';
+import { queryDns } from './dns-query';
 
 /**
  * CAA issuer identifiers mapped to the strings that appear in CT issuer
@@ -73,10 +57,10 @@ export function parseCaaValue(record: string): { tag: string; value: string } | 
   if (raw.startsWith('\\#')) {
     const tokens = raw.slice(2).trim().split(/\s+/);
     // First token is the rdata length; the rest are hex octets.
-    const octets = tokens.slice(1);
-    if (octets.length < 3) return null;
+    const hex = tokens.slice(1).join('');
+    if (!/^(?:[0-9A-Fa-f]{2})+$/.test(hex) || hex.length !== Number(tokens[0]) * 2) return null;
+    const octets = hex.match(/../g)!;
     const bytes = octets.map((h) => parseInt(h, 16));
-    if (bytes.some((b) => Number.isNaN(b))) return null;
 
     const tagLen = bytes[1];
     if (tagLen <= 0 || bytes.length < 2 + tagLen) return null;
@@ -92,92 +76,86 @@ export function parseCaaValue(record: string): { tag: string; value: string } | 
   return { tag: m[2].toLowerCase(), value: m[3].trim().toLowerCase() };
 }
 
-/**
- * Compare CAA records against the issuer of the certificate actually in use.
- *
- * @param caaRecords Raw CAA rdata strings from the DNS lookup.
- * @param certIssuer The issuer string from Certificate Transparency.
- */
+
+export interface CaaPolicy {
+  owner: string | null;
+  records: string[];
+  issue: string[];
+  issuewild: string[];
+  warning?: string;
+}
+
+export function caaPolicy(owner: string | null, records: string[]): CaaPolicy {
+  const issue: string[] = [];
+  const wild: string[] = [];
+  let warning: string | undefined;
+  for (const raw of records) {
+    const parsed = parseCaaValue(raw);
+    if (!parsed) {
+      warning = 'A CAA record could not be parsed. Check the raw data.';
+      continue;
+    }
+    const { tag, value } = parsed;
+    if (tag === 'issue' || tag === 'issuewild') {
+      const ca = value.split(';')[0].trim() || ';';
+      const list = tag === 'issue' ? issue : wild;
+      if (!list.includes(ca)) list.push(ca);
+    } else if (tag !== 'iodef') {
+      const fields = raw.trim().split(/\s+/);
+      const flags = fields[0] === '\\#' ? parseInt(fields[2].slice(0, 2), 16) : Number(fields[0]);
+      if (flags & 128) warning = 'Unknown critical CAA tag. Issuers that do not recognize it must refuse issuance.';
+    }
+  }
+  // A denial alongside an explicit authorization does not override that authorization.
+  const issuers = (values: string[]) => values.length > 1 ? values.filter(v => v !== ';') : values;
+  return { owner, records, issue: issuers(issue), issuewild: issuers(wild.length ? wild : issue), warning };
+}
+
+// RFC 8659: the nearest nonempty CAA answer wins, even if it only contains iodef.
+export async function lookupCaaPolicy(
+  domain: string, exact: string[], endpoint: DnsEndpoint, signal?: AbortSignal, force = false
+): Promise<CaaPolicy> {
+  const labels = domain.replace(/\.$/, '').split('.');
+  if (exact.length) return caaPolicy(domain, exact);
+  for (let i = 1; i < labels.length; i++) {
+    if (i > 10) throw new Error('CAA parent search limit reached.');
+    const name = labels.slice(i).join('.');
+    const { CAA } = await queryDns(name, ['CAA'], undefined, endpoint, signal, force);
+    if (CAA.length) return caaPolicy(CAA[0].owner || name, CAA.map(r => r.data));
+  }
+  return caaPolicy(null, []);
+}
+
+/** Estimate a name match only. CT cannot establish which certificate a server presents. */
 export function checkCaaAgainstIssuer(
-  caaRecords: string[],
-  certIssuer: string | null | undefined
+  caaRecords: string[], certIssuer: string | null | undefined, wildcard = false
 ): CaaIssuerCheck {
-  const parsed = caaRecords.map(parseCaaValue).filter((p): p is { tag: string; value: string } => p !== null);
-  const issueValues = parsed.filter((p) => p.tag === 'issue' || p.tag === 'issuewild').map((p) => p.value);
-
+  const policy = caaPolicy(null, caaRecords);
+  const allowed = wildcard ? policy.issuewild : policy.issue;
   const rawIssuer = certIssuer?.trim() || null;
+  const base = { rawIssuer, allowed, detectedCa: null };
+  if (policy.warning) return { ...base, verdict: 'unknown-issuer', explanation: policy.warning };
+  if (!allowed.length) return {
+    ...base, verdict: 'no-caa', explanation: 'No CAA issuer restriction was found for this certificate type.'
+  };
+  if (allowed[0] === ';') return {
+    ...base, verdict: 'forbids-all', explanation: 'CAA explicitly forbids issuance for this certificate type.'
+  };
+  const matches = CA_IDENTIFIERS.filter(c => rawIssuer && c.match.test(rawIssuer));
+  if (!matches.length) return {
+    ...base, verdict: 'unknown-issuer', explanation: 'Could not match the logged issuer to a known CAA identifier.'
+  };
+  const detectedCa = matches[0].name;
+  const covered = matches.some(c => allowed.includes(c.caa));
+  return {
+    ...base, detectedCa, verdict: covered ? 'covered' : 'not-covered',
+    explanation: covered
+      ? detectedCa + ' matches a listed CAA identifier. Additional issuer parameters may apply.'
+      : detectedCa + ' does not match the listed identifiers. Check the issuer before renewals.'
+  };
+}
 
-  if (issueValues.length === 0) {
-    return {
-      verdict: 'no-caa',
-      allowed: [],
-      detectedCa: null,
-      rawIssuer,
-      explanation:
-        'No CAA records. Any certificate authority is permitted to issue for this domain. Adding CAA restricts issuance to the CAs you actually use.'
-    };
-  }
-
-  // RFC 8659: `issue ";"` means NO CA may issue. Check before stripping
-  // parameters, since the bare ";" would otherwise be filtered away and
-  // misread as "no CAA present". The opposite of what it means.
-  if (issueValues.every((v) => v === ';' || v === '')) {
-    return {
-      verdict: 'forbids-all',
-      allowed: issueValues,
-      detectedCa: null,
-      rawIssuer,
-      explanation:
-        'CAA explicitly forbids all certificate issuance for this domain. If you need a certificate, this record must change first.'
-    };
-  }
-
-  // A CAA value can carry parameters after a semicolon (e.g. account binding).
-  // Dedupe: `issue` and `issuewild` usually name the same CAs, and listing
-  // each twice makes the policy look more complicated than it is.
-  const allowed = [...new Set(issueValues.map((v) => v.split(';')[0].trim()).filter(Boolean))];
-
-  if (!rawIssuer) {
-    return {
-      verdict: 'unknown-issuer',
-      allowed,
-      detectedCa: null,
-      rawIssuer: null,
-      explanation: `CAA restricts issuance to ${allowed.join(', ')}. No certificate was found to compare against.`
-    };
-  }
-
-  const detected = CA_IDENTIFIERS.find((c) => c.match.test(rawIssuer));
-  if (!detected) {
-    return {
-      verdict: 'unknown-issuer',
-      allowed,
-      detectedCa: null,
-      rawIssuer,
-      explanation: `CAA allows ${allowed.join(', ')}. The issuing CA could not be matched to a known CAA identifier, so this could not be verified automatically.`
-    };
-  }
-
-  // A CAA value covers the issuer if it matches the CA's identifier, or is a
-  // parent domain of it (CAs publish several identifiers).
-  const covered = allowed.some((a) => {
-    const matchesSame = CA_IDENTIFIERS.some((c) => c.caa === a && c.name === detected.name);
-    return matchesSame || a === detected.caa || detected.caa.endsWith(`.${a}`);
-  });
-
-  return covered
-    ? {
-        verdict: 'covered',
-        allowed,
-        detectedCa: detected.name,
-        rawIssuer,
-        explanation: `CAA permits ${detected.name}, which is the CA that issued the current certificate.`
-      }
-    : {
-        verdict: 'not-covered',
-        allowed,
-        detectedCa: detected.name,
-        rawIssuer,
-        explanation: `The current certificate was issued by ${detected.name}, but CAA only permits ${allowed.join(', ')}. Renewals through ${detected.name} may fail, check this before the certificate expires.`
-      };
+export function describeIssuers(values: string[]) {
+  if (!values.length) return 'No issuer restriction';
+  return values[0] === ';' ? 'Issuance prohibited' : values.join(', ');
 }

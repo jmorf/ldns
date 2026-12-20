@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "LDNS - DNS & Domain Tools",
-  "version": "1.8.4",
-  "description": "Instant DNS records, WHOIS/RDAP data, email security analysis, and server info for any domain. Fast, private, no data collection.",
+  "version": "1.9.0",
+  "description": "Compare DNS answers, see what changed on refresh, and check registration, mail policies and server details for any domain.",
   "author": "LDNS",
   "homepage_url": "https://ldns.com",
   "permissions": [
@@ -11,7 +11,7 @@
     "sidePanel"
   ],
   "host_permissions": [
-    "<all_urls>"
+    "https://*/*", "http://*/*"
   ],
   "action": {
     "default_title": "LDNS - DNS & Domain Tools",
@@ -31,6 +31,6 @@
     "default_path": "src/popup/popup.html?sp=1"
   },
   "content_security_policy": {
-    "extension_pages": "script-src 'self'; object-src 'self'; connect-src 'self' https: http:;"
+    "extension_pages": "script-src 'self'; object-src 'none'; base-uri 'none'; connect-src 'self' https: http:;"
   }
 }

@@ -3,11 +3,10 @@ import { svelte } from '@sveltejs/vite-plugin-svelte';
 import path from 'path';
 
 export default defineConfig({
-    plugins: [svelte({ hot: false })],
+    plugins: [svelte()],
     resolve: {
         alias: {
-            '$lib': path.resolve('./src/lib'),
-            '$app': path.resolve('./node_modules/@sveltejs/kit/src/runtime/app'),
+            '$app': path.resolve('../node_modules/@sveltejs/kit/src/runtime/app'),
         },
     },
     test: {

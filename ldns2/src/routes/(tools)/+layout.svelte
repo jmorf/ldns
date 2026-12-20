@@ -1,9 +1,9 @@
 <script lang="ts">
     import '../../app.css';
-    import Sidebar from '$lib/components/Sidebar.svelte';
-    import ThemeToggle from '$lib/components/ThemeToggle.svelte';
-    import { page } from '$app/stores';
-    import { navigationState } from '$lib/state.svelte';
+    import Sidebar from '#lib/components/Sidebar.svelte';
+    import ThemeToggle from '#lib/components/ThemeToggle.svelte';
+    import { page } from '$app/state';
+    import { navigationState, resolverQuery } from '#lib/state.svelte.ts';
     import { Menu } from 'lucide-svelte';
 
     let { children } = $props();
@@ -11,7 +11,7 @@
     $effect(() => {
         // Close mobile sidebar on every navigation. Sidebar itself derives
         // the active item from the URL, no separate currentPage state needed.
-        $page.url.pathname;
+        page.url.pathname;
         navigationState.closeSidebar();
     });
 </script>
@@ -38,6 +38,8 @@
     <Sidebar />
 
     <main class="overflow-auto px-6 py-6 lg:col-start-2">
-        {@render children()}
+        {#key page.params.domain + resolverQuery(page.url.searchParams.get('ep'))}
+            {@render children()}
+        {/key}
     </main>
 </div>

@@ -4,7 +4,7 @@
   import EmptyState from './EmptyState.svelte';
 
   async function handleSearchClick(domain: string) {
-    await extensionState.setDomain(domain, true);
+    await extensionState.setDomain(domain);
   }
 
   async function handleClear() {

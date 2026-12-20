@@ -35,11 +35,11 @@ ldns/
 
 ## Quick reference
 
-Install from the repository root: this is an npm workspace, and both apps resolve `@ldns/core` through it.
+Use Node.js 22.19 or newer. Run the commands from the repository root so both apps resolve the shared `@ldns/core` workspace.
 
 ```bash
 # install everything
-npm install
+npm ci
 
 # run the site locally
 npm run -w ldns-site dev
@@ -48,7 +48,7 @@ npm run -w ldns-site dev
 npm run -w ldns-ext build              # Chrome  -> ldns-ext/dist/
 npm run -w ldns-ext build:firefox      # Firefox -> ldns-ext/dist-firefox/
 
-# tests across all workspaces (553 specs: 162 core + 391 site)
+# tests for core, the site and both extension builds
 npm test --workspaces --if-present
 
 # type-check
@@ -68,7 +68,7 @@ import { analyzeServer } from '@ldns/core/server-info';
 import { fetchTlsCertificate } from '@ldns/core/tls-query';
 ```
 
-What lives there: DNS over HTTPS and propagation comparison, RDAP, email authentication (SPF, DMARC, DKIM, BIMI, MTA-STS), SPF lookup-budget evaluation, DNSSEC validation, CAA policy checks, server and redirect analysis, security headers, TLS certificates and subdomain discovery from Certificate Transparency, ASN and PTR lookups, plus the shared SSRF guard and fetch helpers.
+What lives there: DNS over HTTPS, resolver comparison and local change detection, RDAP, email authentication (SPF, DMARC, DKIM, BIMI, MTA-STS, TLS-RPT), SPF lookup-budget evaluation, DNSSEC validation, CAA policy checks, server and redirect analysis, security headers, TLS certificates and subdomain discovery from Certificate Transparency, ASN and PTR lookups, on-demand RPKI checks, plus the shared SSRF guard and fetch helpers.
 
 Two rules hold across it: every network call goes through `fetchWithTimeout` and accepts an `AbortSignal`, and any server endpoint that fetches a user-supplied host applies the SSRF guard. See [SECURITY.md](SECURITY.md) before self-hosting.
 

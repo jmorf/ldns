@@ -192,4 +192,28 @@ describe('queryDns', () => {
 
     expect(result.TXT[0].data).toBe('v=spf1 include:a.com include:b.com -all');
   });
+
+  it('coalesces only active records with the same resolver and signal', async () => {
+    mockFetch.mockImplementation(async () => Response.json({ Status: 0 }));
+    const { signal } = new AbortController();
+    const lookup = () => queryDns('example.com', ['A', 'A'], undefined, 'cloudflare', signal);
+    await Promise.all([
+      lookup(), lookup(),
+      queryDns('example.com', ['A'], undefined, 'google', signal),
+      queryDns('example.com', ['A'], undefined, 'cloudflare', new AbortController().signal)
+    ]);
+    expect(mockFetch).toHaveBeenCalledTimes(3);
+    expect(mockFetch.mock.calls[0][1].headers).toEqual({ Accept: 'application/dns-json' });
+    await lookup();
+    expect(mockFetch).toHaveBeenCalledTimes(4);
+  });
+
+  it('can retry a failed query with the same signal', async () => {
+    const { signal } = new AbortController();
+    const lookup = () => queryDns('example.com', ['A'], undefined, 'cloudflare', signal);
+    mockFetch.mockRejectedValueOnce(new Error('offline'));
+    await expect(lookup()).rejects.toThrow(/failed/);
+    mockFetch.mockResolvedValueOnce(Response.json({ Status: 3 }));
+    expect(await lookup()).toEqual({ A: [] });
+  });
 });

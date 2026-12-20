@@ -12,12 +12,13 @@
  * Separately, RFC 7208 §4.6.4 limits "void lookups" (terms resolving to
  * NXDOMAIN or no records) to 2, usually a sign of a stale include.
  *
- * We count terms the way a receiver does, so the number shown matches what
- * would actually happen during evaluation.
+ * Estimate the maximum reachable cost. A receiver can stop at a match,
+ * and some records depend on sender-specific macro expansion.
  */
 
 import type { DnsEndpoint } from './types';
 import { queryDns } from './dns-query';
+import { isSpfRecord, spfTerms } from './parsers';
 
 /** RFC 7208 §4.6.4. */
 export const SPF_LOOKUP_LIMIT = 10;
@@ -60,6 +61,7 @@ export interface SpfEvaluation {
   loops: string[];
   /** True if we stopped exploring early (record is pathologically large). */
   truncated: boolean;
+  incomplete: boolean;
 }
 
 function isLookupTerm(term: string): boolean {
@@ -86,8 +88,9 @@ async function fetchSpfRecord(
 ): Promise<string | null> {
   const res = await queryDns(domain, ['TXT'], undefined, endpoint, signal);
   const txt = res.TXT ?? [];
-  const spf = txt.find((r) => r.data.trim().toLowerCase().startsWith('v=spf1'));
-  return spf ? spf.data.trim() : null;
+  const spf = txt.filter((r) => isSpfRecord(r.data));
+  if (spf.length > 1) throw new Error('Multiple SPF records');
+  return spf[0]?.data.trim() ?? null;
 }
 
 /**
@@ -97,78 +100,77 @@ async function fetchSpfRecord(
 export async function evaluateSpf(
   domain: string,
   endpoint: DnsEndpoint = 'cloudflare',
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  rootRecord?: string | null
 ): Promise<SpfEvaluation> {
   let lookups = 0;
   let voidLookups = 0;
-  let queries = 0;
   let truncated = false;
+  let incomplete = false;
   const loops: string[] = [];
 
-  async function walk(
-    record: string,
-    depth: number,
-    ancestry: string[]
-  ): Promise<SpfTreeNode[]> {
+  // Keep the term budget independent of the network cache. A repeated
+  // include still counts every time it occurs, even if its TXT is reused.
+  const queue: { node: SpfTreeNode; target: string; ancestry: string[] }[] = [];
+  const records = new Map<string, Promise<string | null>>();
+  function expand(record: string, ancestry: string[]): SpfTreeNode[] {
     const nodes: SpfTreeNode[] = [];
-    // Strip the version token; everything else is a term or modifier.
-    const parts = record.split(/\s+/).filter((p) => p && !/^v=spf1$/i.test(p));
-
-    for (const part of parts) {
+    for (const part of spfTerms(record)) {
       const lower = part.toLowerCase();
-      const isRedirect = lower.startsWith('redirect=');
-
-      if (!isRedirect && !isLookupTerm(part)) continue;
-
-      // Every one of these costs a lookup, even if we don't explore it.
-      lookups++;
-      const target = isRedirect ? lower.slice('redirect='.length) : termTarget(part);
+      const redirect = lower.startsWith('redirect=');
+      if (!redirect && !isLookupTerm(part)) continue;
+      const target = redirect ? lower.slice('redirect='.length) : termTarget(part);
       const node: SpfTreeNode = { term: part, target, children: [] };
       nodes.push(node);
+      lookups++;
 
-      // Only include/redirect pull in another SPF record to recurse into.
-      const recursive = isRedirect || lower.replace(/^[+\-~?]/, '').startsWith('include:');
-      if (!recursive || !target) continue;
-
-      if (ancestry.includes(target)) {
+      if (!target || (!redirect && !/^[+\-~?]?include:/.test(lower))) continue;
+      if (target.includes('%')) {
+        node.note = 'sender-specific macro';
+        incomplete = true;
+      } else if (ancestry.includes(target)) {
         node.note = 'loop: already in this chain';
         if (!loops.includes(target)) loops.push(target);
-        continue;
-      }
-      if (depth >= MAX_DEPTH) {
-        node.note = 'not explored (nesting too deep)';
+      } else if (ancestry.length > MAX_DEPTH || queue.length >= MAX_QUERIES) {
+        node.note = ancestry.length > MAX_DEPTH
+          ? 'not explored (nesting too deep)' : 'not explored (query budget reached)';
         truncated = true;
-        continue;
+      } else {
+        queue.push({ node, target, ancestry });
       }
-      if (queries >= MAX_QUERIES) {
-        node.note = 'not explored (query budget reached)';
-        truncated = true;
-        continue;
-      }
-
-      queries++;
-      let child: string | null = null;
-      try {
-        child = await fetchSpfRecord(target, endpoint, signal);
-      } catch {
-        node.note = 'lookup failed';
-        continue;
-      }
-
-      if (!child) {
-        // No SPF record at the target: a void lookup.
-        node.void = true;
-        voidLookups++;
-        continue;
-      }
-      node.children = await walk(child, depth + 1, [...ancestry, target]);
     }
-
     return nodes;
   }
 
-  const root = await fetchSpfRecord(domain, endpoint, signal);
-  const tree = root ? await walk(root, 0, [domain.toLowerCase()]) : [];
+  signal?.throwIfAborted();
+  const root = rootRecord === undefined ? await fetchSpfRecord(domain, endpoint, signal) : rootRecord;
+  const tree = root ? expand(root, [domain.toLowerCase()]) : [];
+
+  // Fetch a bounded batch, then expand in source order so slow responses
+  // never change which terms get the remaining budget.
+  const concurrency = 10;
+  for (let i = 0; i < queue.length;) {
+    signal?.throwIfAborted();
+    const batch = queue.slice(i, i + concurrency);
+    i += batch.length;
+    const results = await Promise.allSettled(batch.map(({ target }) => {
+      if (!records.has(target)) records.set(target, fetchSpfRecord(target, endpoint, signal));
+      return records.get(target)!;
+    }));
+    signal?.throwIfAborted();
+    results.forEach((result, index) => {
+      const { node, target, ancestry } = batch[index];
+      if (result.status === 'rejected') {
+        node.note = result.reason?.message === 'Multiple SPF records' ? 'multiple SPF records' : 'lookup failed';
+        incomplete = true;
+      } else if (!result.value) {
+        node.void = true;
+        voidLookups++;
+      } else {
+        node.children = expand(result.value, [...ancestry, target]);
+      }
+    });
+  }
 
   return {
     lookups,
@@ -179,6 +181,7 @@ export async function evaluateSpf(
     voidExceeded: voidLookups > SPF_VOID_LOOKUP_LIMIT,
     tree,
     loops,
-    truncated
+    truncated,
+    incomplete: incomplete || truncated || loops.length > 0 || voidLookups > 0
   };
 }

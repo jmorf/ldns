@@ -1,3 +1,4 @@
+import { specialIpLabel } from './ip';
 import type { AsnInfo } from './types';
 import { queryDns } from './dns-query';
 import { isIPv4, isIPv6, reverseIPv4, reverseIPv6 } from './ptr';
@@ -45,16 +46,17 @@ async function queryAsnTxt(name: string, signal?: AbortSignal): Promise<string |
 export async function lookupAsn(ip: string, signal?: AbortSignal): Promise<AsnInfo> {
   const zone = asnZone(ip);
   const empty: AsnInfo = { ip, asn: null, asName: null, country: null, prefix: null };
-  if (!zone) return empty;
+  if (!zone || specialIpLabel(ip)) return empty;
   const txt = await queryAsnTxt(zone, signal);
   if (!txt) return empty;
   const parts = txt.split('|').map((p) => p.trim());
-  // Multi-origin ASN may appear as "X Y Z", take the first.
-  const asn = parts[0]?.split(/\s+/)[0];
+  // Keep every announced origin, but only fetch a name for the first.
+  const origins = [...new Set(parts[0].split(/\s+/).filter(v => /^\d+$/.test(v))
+    .map(Number).filter(n => n > 0 && n <= 4294967295))];
   const prefix = parts[1] || null;
   const country = parts[2] || null;
-  const asnNum = asn ? parseInt(asn, 10) : NaN;
-  if (!Number.isFinite(asnNum)) return { ...empty, prefix, country };
+  const [asnNum] = origins;
+  if (!asnNum) return { ...empty, prefix, country };
 
   // Look up the AS name (best-effort)
   let asName: string | null = null;
@@ -66,7 +68,7 @@ export async function lookupAsn(ip: string, signal?: AbortSignal): Promise<AsnIn
     if (asName) asName = asName.replace(/,\s*[A-Z]{2}\s*$/, '');
   }
 
-  return { ip, asn: asnNum, asName, country, prefix };
+  return { ip, asn: asnNum, origins, asName, country, prefix };
 }
 
 export async function lookupAsnBatch(ips: string[], signal?: AbortSignal): Promise<Record<string, AsnInfo>> {

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { queryRdap, formatRdapDate } from './rdap-query';
+import { queryRdap, formatRdapDate, registrationStatus, delegationLabel } from './rdap-query';
 import { clearRdapBootstrapCache, IANA_RDAP_BOOTSTRAP_URL } from './rdap-bootstrap';
 
 // Mock fetch globally
@@ -88,6 +88,21 @@ describe('queryRdap', () => {
     );
   });
 
+  it('queries the ICANN domain behind a private suffix and preserves a negative DS report', async () => {
+    mockRdap(Response.json({ handle: '12345', secureDNS: { delegationSigned: false } }));
+    const data = await queryRdap('site.blogspot.com');
+    expect(data.domainName).toBe('blogspot.com');
+    expect(mockFetch.mock.calls.at(-1)?.[0]).toMatch(/domain\/blogspot\.com$/);
+    expect(delegationLabel(data.dnssecEnabled)).toBe('No DS reported');
+    expect(delegationLabel(null)).toBe('Not reported');
+  });
+
+  it('explains EPP and RDAP statuses while preserving unrecognized names', () => {
+    expect(registrationStatus('clientTransferProhibited')).toBe('Registrar blocks transfer');
+    expect(registrationStatus('server hold')).toBe('Registry suspended DNS');
+    expect(registrationStatus('registry-specific')).toBe('registry-specific');
+  });
+
   it('should throw error for 404 response', async () => {
     mockRdap({
       ok: false,
@@ -164,7 +179,7 @@ describe('queryRdap', () => {
     expect(result.nameservers).toEqual([]);
     expect(result.created).toBe('');
     expect(result.registrar).toBeNull();
-    expect(result.dnssecEnabled).toBe(false);
+    expect(result.dnssecEnabled).toBeNull();
   });
 
   it('should track RDAP server URL', async () => {

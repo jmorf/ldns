@@ -1,4 +1,4 @@
-import psl from 'psl';
+import { parse } from 'tldts';
 
 export interface ParsedDomain {
   input: string;
@@ -22,17 +22,16 @@ export function parseDomain(name: string): ParsedDomain {
   if (cached) return cached;
 
   const result: ParsedDomain = { ...empty, input: name };
-  try {
-    const parsed = psl.parse(normalizedName);
-    if (psl.isValid(normalizedName) && 'tld' in parsed) {
-      result.isValid = true;
-      result.tld = parsed.tld || '';
-      result.sld = parsed.sld || '';
-      result.subdomain = parsed.subdomain || '';
-      result.rootDomain = parsed.domain || '';
-    }
-  } catch {
-    /* fall through to invalid */
+  const host = normalizedName.replace(/\.$/, '');
+  let parsed = parse(host, { allowPrivateDomains: true });
+  // A private suffix can itself be a registered host (e.g. github.io).
+  if (parsed.isPrivate && !parsed.domain) parsed = parse(host);
+  if (parsed.hostname === host && parsed.domain && (parsed.isIcann || parsed.isPrivate)) {
+    result.isValid = true;
+    result.tld = parsed.publicSuffix || '';
+    result.sld = parsed.domainWithoutSuffix || '';
+    result.subdomain = parsed.subdomain || '';
+    result.rootDomain = parsed.domain;
   }
 
   if (cache.size >= MAX_CACHE) {
@@ -41,6 +40,12 @@ export function parseDomain(name: string): ParsedDomain {
   }
   cache.set(normalizedName, result);
   return result;
+}
+
+/** Registry records belong to the ICANN registrable domain, even on hosted sites. */
+export function registrationDomain(name: string): string {
+  const ascii = toAsciiDomain(name);
+  return parse(ascii).domain ?? ascii;
 }
 
 export function getRootDomain(name: string): string {

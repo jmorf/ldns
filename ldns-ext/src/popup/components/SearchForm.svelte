@@ -5,27 +5,20 @@
   import type { DnsEndpoint } from '@ldns/core/types';
   import { cn } from '$lib/utils/cn';
 
-  let inputValue = $state('');
+  const inputValue = $derived(extensionState.inputDomain);
   let inputEl = $state<HTMLInputElement | null>(null);
 
-
-  async function handleSubmit(e: Event) {
+  function handleSubmit(e: Event) {
     e.preventDefault();
-    const value = inputValue.trim();
-    if (value) {
-      extensionState.setActiveTab('dns');
-      await extensionState.setDomain(value, true);
-    }
+    if (inputValue.trim()) void extensionState.setDomain(inputValue, 'dns');
   }
 
   function handleInput(e: Event) {
-    inputValue = (e.target as HTMLInputElement).value;
-    extensionState.inputDomain = inputValue.trim();
-    if (!inputValue.trim()) extensionState.reset();
+    extensionState.inputDomain = (e.target as HTMLInputElement).value;
+    if (!extensionState.inputDomain.trim()) extensionState.reset();
   }
 
   function clearInput() {
-    inputValue = '';
     extensionState.reset();
     inputEl?.focus();
   }
@@ -41,22 +34,6 @@
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   });
-
-  // Sync input with state on initial mount
-  $effect(() => {
-    if (extensionState.domain && !inputValue) {
-      inputValue = extensionState.domain;
-      extensionState.inputDomain = extensionState.domain;
-    }
-  });
-
-  function setEndpoint(ep: DnsEndpoint) {
-    extensionState.setEndpoint(ep);
-    if (extensionState.domain && extensionState.isValidDomain) {
-      extensionState.queryDns();
-      extensionState.queryEmail();
-    }
-  }
 </script>
 
 <form onsubmit={handleSubmit} class="space-y-2">
@@ -99,10 +76,10 @@
     <!-- Right: Segmented endpoint switcher -->
     <div class="flex items-center gap-0.5 p-0.5 bg-surface-2 border border-line rounded-lg">
       {#each Object.entries(DNS_ENDPOINTS) as [key, { name }]}
-        {@const active = extensionState.endpoint === key}
+        {const active = $derived(extensionState.endpoint === key)}
         <button
           type="button"
-          onclick={() => setEndpoint(key as DnsEndpoint)}
+          onclick={() => extensionState.setEndpoint(key as DnsEndpoint)}
           class={cn(
             'px-2 py-0.5 text-[10px] font-medium rounded-md transition-colors',
             active ? 'bg-primary-500/15 text-primary-400' : 'text-fg-muted hover:text-fg'

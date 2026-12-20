@@ -1,6 +1,8 @@
 <script lang="ts">
+    import { mxStatus, mxExplanation } from '@ldns/core/email-query';
+    import { describeHttps } from '@ldns/core';
     import { untrack } from 'svelte';
-    import { domain, queryConfig } from "$lib/state.svelte";
+    import { getDomain, type DnsData } from "#lib/state.svelte.ts";
     import {
         createTable,
         getCoreRowModel,
@@ -9,13 +11,14 @@
         getPaginationRowModel,
         type ColumnDef,
         type SortingState,
-        FlexRender,
     } from '@tanstack/svelte-table';
     import { Search, ChevronUp, ChevronDown, ChevronsUpDown, Copy, Check } from 'lucide-svelte';
-    import Badge from '$lib/components/ui/badge.svelte';
-    import type { BadgeVariant } from '$lib/components/ui/badge.svelte';
+    import Badge from '#lib/components/ui/badge.svelte';
+    import type { BadgeVariant } from '#lib/components/ui/badge.svelte';
     import ExportButton from "./ExportButton.svelte";
     import ZoneFileExporter from "./ZoneFileExporter.svelte";
+
+    const domain = getDomain();
 
     interface Props {
         filterType?: string;
@@ -24,41 +27,18 @@
 
     let { filterType = "ALL", onFilterChange }: Props = $props();
 
-    interface DnsRecord {
-        type: string;
-        data: string;
-        ttl: number;
-        originalRecord: any;
-    }
+    const dnsData = $derived<DnsData>(filterType === 'ALL'
+        ? domain.toolState.dns.data ?? {}
+        : { [filterType]: domain.toolState.dns.data?.[filterType] ?? [] });
 
-    // Get filtered records
-    const filteredRecords = $derived<DnsRecord[]>(
-        filterType === "ALL"
-            ? Object.entries(domain.toolState.dns.data || {}).flatMap(
-                  ([type, records]) =>
-                      (records as any[]).map((r: any) => ({
-                          type: String(type),
-                          data: r.data,
-                          ttl: r.ttl,
-                          originalRecord: r,
-                      })),
-              )
-            : (domain.toolState.dns.data?.[filterType] || []).map((r: any) => ({
-                  type: String(filterType),
-                  data: r.data,
-                  ttl: r.ttl,
-                  originalRecord: r,
-              }))
+    // The record key is the readable type label for the table and exports.
+    const filteredRecords = $derived(
+        Object.entries(dnsData).flatMap(([type, rows]) =>
+            rows.map(({ data, ttl, owner }) => ({ type, data, ttl, owner }))
+        )
     );
-
-    function getRecordCount(type: string) {
-        return type === "ALL"
-            ? Object.values(domain.toolState.dns.data || {}).reduce(
-                  (count: number, records) => count + (records as any[]).length,
-                  0,
-              )
-            : (domain.toolState.dns.data?.[type] || []).length;
-    }
+    type DnsRecord = (typeof filteredRecords)[number];
+    const mx = $derived(mxStatus(dnsData.MX ?? []));
 
     // Badge variant for record types
     function getTypeBadgeVariant(type: string): BadgeVariant {
@@ -178,8 +158,8 @@
                 ALL
             </button>
 
-            {#each queryConfig.recordTypes as type}
-                {#if type !== "ALL" && domain.toolState.dns.data?.[type] && domain.toolState.dns.data[type].length > 0}
+            {#each Object.entries(domain.toolState.dns.data ?? {}) as [type, answers]}
+                {#if answers.length > 0}
                     <button
                         class={`px-3 py-1 text-xs font-medium rounded-full cursor-pointer transition-colors ${
                             filterType === type
@@ -188,7 +168,7 @@
                         }`}
                         onclick={() => onFilterChange?.(type)}
                     >
-                        {type} ({getRecordCount(type)})
+                        {type} ({answers.length})
                     </button>
                 {/if}
             {/each}
@@ -197,22 +177,17 @@
         <!-- Export buttons -->
         <div class="flex items-center gap-2">
             <ZoneFileExporter
-                dnsData={filterType === 'ALL' ? domain.toolState.dns.data : { [filterType]: domain.toolState.dns.data?.[filterType] }}
+                {dnsData}
                 domain={domain.name}
                 variant="dropdown"
                 size="sm"
             />
             <ExportButton
-                data={filteredRecords.map((r) => ({
-                    type: r.type,
-                    data: r.data,
-                    ttl: r.ttl,
-                    ...r.originalRecord
-                }))}
+                data={filteredRecords}
                 filename={`${domain.name}-dns-records${filterType !== 'ALL' ? `-${filterType}` : ''}`}
                 variant="dropdown"
                 size="sm"
-                pdfData={filterType === 'ALL' ? domain.toolState.dns.data : { [filterType]: domain.toolState.dns.data?.[filterType] }}
+                pdfData={dnsData}
                 domain={domain.name}
                 pdfTitle={`DNS Records${filterType !== 'ALL' ? ` - ${filterType}` : ''}`}
             />
@@ -258,8 +233,7 @@
                             <tr>
                                 {#each headerGroup.headers as header}
                                     <th
-                                        class="px-4 py-3 font-medium"
-                                        class:cursor-pointer={header.column.getCanSort()}
+                                        class={['px-4 py-3 font-medium', header.column.getCanSort() && 'cursor-pointer']}
                                         onclick={header.column.getToggleSortingHandler()}
                                     >
                                         <div class="flex items-center gap-2">
@@ -299,9 +273,18 @@
                                                 {cell.getValue()}
                                             </Badge>
                                         {:else if cell.column.id === 'data'}
-                                            <span class="text-fg font-medium">{cell.getValue()}</span>
+                                            <span class="text-fg font-medium break-all">{cell.getValue()}</span>
+                                            {#if row.original.owner && row.original.owner !== domain.name}
+                                                <p class="text-xs text-fg-muted break-all">Owner · {row.original.owner}</p>
+                                            {/if}
+                                            {#if row.original.type === 'HTTPS'}
+                                                {const summary = $derived(describeHttps(row.original.data))}
+                                                {#if summary}<p class="mt-1 text-xs text-fg-muted break-words">{summary}</p>{/if}
+                                            {:else if row.original.type === 'MX' && (mx === 'null' || mx === 'conflict')}
+                                                <p class="mt-1 text-xs text-fg-muted">{mxExplanation[mx]}</p>
+                                            {/if}
                                         {:else if cell.column.id === 'ttl'}
-                                            {cell.getValue()}
+                                            {cell.getValue()}s
                                         {:else if cell.column.id === 'actions'}
                                             <button
                                                 onclick={() => copyToClipboard(row.original.data)}
@@ -353,11 +336,11 @@
                             {#if pageIndex === 0 || pageIndex === table.getPageCount() - 1 || Math.abs(pageIndex - table.getState().pagination.pageIndex) <= 1}
                                 <button
                                     onclick={() => table.setPageIndex(pageIndex)}
-                                    class="px-3 py-1 rounded transition-colors"
-                                    class:bg-primary-600={pageIndex === table.getState().pagination.pageIndex}
-                                    class:text-fg={pageIndex === table.getState().pagination.pageIndex}
-                                    class:bg-surface-2={pageIndex !== table.getState().pagination.pageIndex}
-                                    class:hover:bg-surface-3={pageIndex !== table.getState().pagination.pageIndex}
+                                    class={['px-3 py-1 rounded transition-colors',
+                                        pageIndex === table.getState().pagination.pageIndex
+                                            ? 'bg-primary-600 text-fg'
+                                            : 'bg-surface-2 hover:bg-surface-3'
+                                    ]}
                                 >
                                     {pageIndex + 1}
                                 </button>
@@ -388,8 +371,8 @@
 
     <!-- Record count -->
     <div class="text-xs text-fg-muted mt-2">
-        Showing {filteredRecords.length}
-        {filteredRecords.length === 1 ? "record" : "records"}
+        Showing {table.getFilteredRowModel().rows.length}
+        {table.getFilteredRowModel().rows.length === 1 ? "record" : "records"}
         {#if filterType !== "ALL"}
             of type {filterType}
         {/if}

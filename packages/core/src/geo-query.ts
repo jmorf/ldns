@@ -1,7 +1,22 @@
-import { fetchWithTimeout } from './fetch-utils';
+import { specialIpLabel } from './ip';
+import { fetchJson } from './fetch-utils';
 import { UpstreamError } from './upstream-errors';
 
 const GEO_TIMEOUT_MS = 10_000;
+
+// The provider limits requests by egress IP. Keep only a deadline per runtime.
+let retryAt = 0;
+function rateLimitError(retryAfter?: string | null) {
+  const now = Date.now();
+  if (retryAfter) {
+    const until = /^\d+$/.test(retryAfter) ? now + Number(retryAfter) * 1000 : Date.parse(retryAfter);
+    if (until > now) retryAt = Math.max(retryAt, Math.min(until, now + 3_600_000));
+  }
+  const wait = Math.ceil((retryAt - now) / 1000);
+  return new UpstreamError('ipwho.is rate limit reached. Try again ' + (wait > 0 ? 'in ' + wait + ' seconds.' : 'later.'), {
+    status: 429, service: 'ipwho.is'
+  });
+}
 
 export interface GeoInfo {
   ip: string;
@@ -30,28 +45,28 @@ interface IpwhoResponse {
   connection?: { org?: string; isp?: string; asn?: number };
 }
 
-/**
- * Look up the geographic location and ISP for an IP via ipwho.is.
- *
- * No API key needed; the free tier allows ~10k requests per month per
- * caller IP, far above what interactive lookups generate. Callers should
- * cache by IP (the extension keeps results for an hour).
- */
+/** Query only public IPs. Report quota limits separately from missing data. */
 export async function lookupGeo(ip: string, signal?: AbortSignal): Promise<GeoInfo> {
-  const response = await fetchWithTimeout(
+  const label = specialIpLabel(ip);
+  if (label) throw new Error(label);
+  signal?.throwIfAborted();
+  if (Date.now() < retryAt) throw rateLimitError();
+  retryAt = 0;
+  const { response, data } = await fetchJson<IpwhoResponse>(
     `https://ipwho.is/${encodeURIComponent(ip)}`,
     { signal },
     GEO_TIMEOUT_MS
   );
 
-  if (!response.ok) {
-    throw new UpstreamError(`IP location lookup failed with HTTP ${response.status}`, {
+  if (!response.ok || !data) {
+    if (response.status === 429) throw rateLimitError(response.headers?.get('Retry-After'));
+    const message = `IP location lookup failed with HTTP ${response.status}`;
+    throw new UpstreamError(message, {
       status: response.status,
       service: 'ipwho.is'
     });
   }
 
-  const data = (await response.json()) as IpwhoResponse;
   if (!data.success) {
     // ipwho.is reports errors (reserved ranges, bad input) as 200 + flag
     throw new Error(data.message || 'IP location lookup failed');

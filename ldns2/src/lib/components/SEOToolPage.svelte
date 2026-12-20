@@ -1,7 +1,7 @@
 <script lang="ts">
     import ToolPage from './ToolPage.svelte';
     import InternalLinks from './InternalLinks.svelte';
-    import type { SEOPageConfig } from '$lib/utils/seoContent';
+    import type { SEOPageConfig } from '#lib/utils/seoContent.ts';
     import type { Snippet } from 'svelte';
 
     interface Props {

@@ -1,33 +1,36 @@
 {
   "name": "ldns-ext",
-  "version": "1.8.4",
-  "description": "LDNS DNS Lookup Chrome Extension",
+  "version": "1.9.0",
+  "description": "LDNS DNS and domain tools for Chrome and Firefox",
   "license": "MIT",
   "type": "module",
   "engines": {
-    "node": ">=18"
+    "node": ">=22.19"
   },
   "scripts": {
-    "dev": "vite",
+    "dev": "vite build --watch",
     "build": "vite build",
-    "build:firefox": "node scripts/build-firefox.js",
+    "build:firefox": "node scripts/package-extension.js firefox",
+    "package:release": "npm run generate:description && node scripts/package-extension.js chrome && npm run build:firefox && npm run package:source",
     "package:source": "node scripts/package-source.js",
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.json",
-    "generate:description": "node scripts/generate-store-description.js"
+    "generate:description": "node scripts/generate-store-description.js",
+    "test": "vitest run"
   },
   "devDependencies": {
-    "@crxjs/vite-plugin": "^2.0.0-beta.30",
-    "@sveltejs/vite-plugin-svelte": "^5.0.3",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@tsconfig/svelte": "^5.0.4",
     "@types/chrome": "^0.0.304",
     "autoprefixer": "^10.4.20",
+    "jsdom": "^26.0.0",
     "postcss": "^8.4.49",
-    "svelte": "^5.19.5",
+    "svelte": "^5.57.1",
     "svelte-check": "^4.1.4",
     "tailwindcss": "^4.0.6",
     "typescript": "^5.7.3",
-    "vite": "^6.1.0"
+    "vite": "^8.0.12",
+    "vitest": "^4.1.12"
   },
   "dependencies": {
     "@ldns/core": "file:../packages/core",

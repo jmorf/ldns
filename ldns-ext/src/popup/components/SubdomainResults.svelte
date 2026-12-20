@@ -8,10 +8,19 @@
   import CopyRow from './CopyRow.svelte';
   import { Copy, Check, Search, Download } from 'lucide-svelte';
   import { createCopied } from '$lib/utils/copied.svelte';
-  import { csvCell } from '$lib/utils/export';
+  import { csvCell } from '@ldns/core/csv';
 
   const copied = createCopied();
   let filter = $state('');
+  const batchSize = 100;
+  let limit = $state(batchSize);
+
+  function revealMore(event: Event & { currentTarget: HTMLDivElement }) {
+    const list = event.currentTarget;
+    if (limit < filtered.length && list.scrollTop + list.clientHeight >= list.scrollHeight - 300) {
+      limit += batchSize;
+    }
+  }
 
   function copyAll() {
     void copied.copy(filtered.join('\n'), 'all');
@@ -32,19 +41,20 @@
     URL.revokeObjectURL(url);
   }
 
-  async function handleScan() {
-    const input = extensionState.inputDomain;
+  function handleScan() {
+    const input = extensionState.inputDomain.trim();
     if (input && input !== extensionState.domain) {
-      await extensionState.setDomain(input, true);
+      void extensionState.setDomain(input);
     }
-    // User explicitly asked for a scan, bypass the cache.
-    extensionState.querySubdomains(true);
+    limit = batchSize;
+    const { hasData, error } = extensionState.subdomainState;
+    void extensionState.loadTab('subdomains', hasData || !!error);
   }
 
   const subs = $derived(extensionState.subdomainState.data?.subdomains ?? []);
-  const filtered = $derived(
-    filter ? subs.filter((s) => s.toLowerCase().includes(filter.toLowerCase())) : subs
-  );
+  // Core normalizes all names to lowercase. Search and export the complete list.
+  const needle = $derived(filter.toLowerCase());
+  const filtered = $derived(needle ? subs.filter((s) => s.includes(needle)) : subs);
 </script>
 
 <div class="space-y-2.5">
@@ -67,19 +77,29 @@
       </button>
     </div>
   {:else if extensionState.subdomainState.hasData && extensionState.subdomainState.data}
-    {@const total = extensionState.subdomainState.data.total}
+    {const success = $derived(extensionState.subdomainState.data)}
+    <p class="text-xs text-fg-muted">
+      Certificate names via {success.source}.
+      A logged name may not resolve or serve traffic.
+    </p>
+    {#if success.wildcards?.length}
+      <details class="text-xs text-fg-muted">
+        <summary class="cursor-pointer">Wildcard patterns ({success.wildcards.length})</summary>
+        <pre class="mt-2 font-mono overflow-auto max-h-40">{success.wildcards.join('\n')}</pre>
+      </details>
+    {/if}
     <!-- Top bar -->
     <div class="flex items-center justify-between gap-2 pb-2 border-b border-line">
       <span class="text-[11px] text-fg-muted">
         <span class="text-fg font-semibold tnum">{filtered.length}</span>
-        {#if filter}<span class="text-fg-subtle"> of {total}</span>{/if}
+        {#if filter}<span class="text-fg-subtle"> of {subs.length}</span>{/if}
         subdomain{filtered.length !== 1 ? 's' : ''}
       </span>
       <div class="flex items-center gap-2">
         <button
           onclick={copyAll}
           class="flex items-center gap-1 text-[10px] text-fg-muted hover:text-fg transition-colors"
-          title="Copy all visible"
+          title="Copy all matching subdomains"
         >
           {#if copied.is('all')}
             <Check class="w-3 h-3 text-ok-400" />
@@ -92,7 +112,7 @@
         <button
           onclick={exportCsv}
           class="flex items-center gap-1 text-[10px] text-fg-muted hover:text-fg transition-colors"
-          title="Export visible as CSV"
+          title="Export all matching subdomains as CSV"
         >
           <Download class="w-3 h-3" />
           <span>CSV</span>
@@ -107,6 +127,7 @@
       <input
         type="text"
         bind:value={filter}
+        oninput={() => (limit = batchSize)}
         placeholder="Filter subdomains…"
         class="w-full pl-7 pr-2 py-1 text-[11px] bg-surface-2 border border-line rounded-lg text-fg placeholder-fg-subtle focus:outline-none focus:border-primary-500/50"
       />
@@ -114,8 +135,8 @@
 
     {#if filtered.length > 0}
       <div class="card-flush">
-        <div class="divide-y divide-line max-h-[420px] overflow-y-auto">
-          {#each filtered as sub}
+        <div class="divide-y divide-line max-h-[420px] overflow-y-auto" onscroll={revealMore}>
+          {#each filtered.slice(0, limit) as sub}
             <CopyRow value={sub} k={sub} {copied} class="px-3 py-1" label="Copy subdomain">
               <p class="text-xs text-fg font-mono break-all flex-1">{sub}</p>
             </CopyRow>

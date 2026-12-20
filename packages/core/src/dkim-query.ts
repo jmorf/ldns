@@ -1,4 +1,4 @@
-import type { DkimResult, DkimSelector, DnsEndpoint, DnsRecordResult } from './types';
+import type { DkimResult, DkimSelector, DnsEndpoint } from './types';
 import { queryDns } from './dns-query';
 
 /** Common selectors used by major email providers and ESPs. */
@@ -27,72 +27,60 @@ const COMMON_SELECTORS = [
   'mandrill'
 ];
 
-function joinTxt(records: DnsRecordResult[]): string {
-  // TXT values arrive normalized (unquoted, chunks joined) from queryDns.
-  return records.map((r) => r.data).join('');
-}
-
-function parseDkim(raw: string): { algorithm: string; keyLength: number; policy: string } {
-  const tags: Record<string, string> = {};
-  raw.split(/;\s*/).forEach((part) => {
+// queryDns already joins character strings within a single TXT record.
+// Separate records can contain different keys and must stay separate.
+function parseSelector(selector: string, raw: string): DkimSelector | null {
+  const parts = raw.split(';').map(part => part.trim()).filter(Boolean);
+  if (!parts.some(part => /^v\s*=\s*DKIM1$/i.test(part) || /^p\s*=/.test(part))) return null;
+  const tags: Record<string, string> = Object.create(null);
+  let invalid = false;
+  for (const [i, part] of parts.entries()) {
     const eq = part.indexOf('=');
-    if (eq > 0) {
-      tags[part.slice(0, eq).trim()] = part.slice(eq + 1).trim();
-    }
-  });
-  const algorithm = tags['k'] || 'rsa';
-  const policy = tags['t'] || '';
-  let keyLength = 0;
-  const p = tags['p'];
-  if (p) {
+    const name = part.slice(0, eq).trim();
+    if (eq < 1 || name in tags || (name === 'v' && i !== 0)) invalid = true;
+    tags[name] = part.slice(eq + 1).trim();
+  }
+  const algorithm = tags.k ?? 'rsa';
+  const key = tags.p?.replace(/\s/g, '');
+  if (tags.v !== undefined && tags.v !== 'DKIM1') invalid = true;
+  if (!['rsa', 'ed25519'].includes(algorithm) || key === undefined) invalid = true;
+  // Only validate the DNS presentation. A published key does not prove signing.
+  if (key) {
     try {
-      // Public key is base64-encoded DER. Approximate key length by base64 char count.
-      // 1024-bit RSA ≈ 162 base64 chars after PEM header, 2048 ≈ 294, 4096 ≈ 552.
-      const len = p.replace(/\s/g, '').length;
-      if (len >= 500) keyLength = 4096;
-      else if (len >= 250) keyLength = 2048;
-      else if (len >= 130) keyLength = 1024;
-      else keyLength = 512;
+      const bytes = atob(key);
+      // Both raw RSA and SubjectPublicKeyInfo encodings start with a DER sequence.
+      if (algorithm === 'rsa' && bytes.charCodeAt(0) !== 0x30) invalid = true;
+      if (algorithm === 'ed25519' && bytes.length !== 32) invalid = true;
     } catch {
-      keyLength = 0;
+      invalid = true;
     }
   }
-  return { algorithm, keyLength, policy };
+  const status = invalid ? 'invalid' : key ? 'published' : 'revoked';
+  return { selector, raw, algorithm, status, policy: tags.t ?? '' };
 }
 
-/**
- * Probe DKIM selectors for a domain. Returns only those that responded with a
- * v=DKIM1 record. Issued in parallel.
- */
 export async function queryDkim(
   domain: string,
   endpoint: DnsEndpoint = 'cloudflare',
   signal?: AbortSignal
 ): Promise<DkimResult> {
-  const selectors = COMMON_SELECTORS;
+  let failed = 0;
   const results = await Promise.all(
-    selectors.map(async (selector) => {
+    COMMON_SELECTORS.map(async (selector) => {
       try {
         const dns = await queryDns(domain, ['TXT'], `${selector}._domainkey`, endpoint, signal);
-        const txtRecords = dns.TXT || [];
-        if (txtRecords.length === 0) return null;
-        const raw = joinTxt(txtRecords);
-        if (!raw.toLowerCase().startsWith('v=dkim1')) return null;
-        const parsed = parseDkim(raw);
-        const out: DkimSelector = {
-          selector,
-          raw,
-          algorithm: parsed.algorithm,
-          keyLength: parsed.keyLength,
-          policy: parsed.policy
-        };
-        return out;
+        return dns.TXT.map(r => parseSelector(selector, r.data))
+          .filter((key): key is DkimSelector => !!key);
       } catch {
-        return null;
+        failed++;
+        return [];
       }
     })
   );
 
-  const found = results.filter((r): r is DkimSelector => r !== null);
-  return { selectors: found, found: found.length, probed: selectors.length };
+  signal?.throwIfAborted();
+  const probed = COMMON_SELECTORS.length - failed;
+  if (!probed) throw new Error('DKIM lookup failed. No selectors could be checked.');
+  const found = results.filter(keys => keys.some(key => key.status === 'published')).length;
+  return { selectors: results.flat(), found, probed, failed };
 }

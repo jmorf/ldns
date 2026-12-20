@@ -38,6 +38,21 @@ describe('lookupAsn', () => {
     expect(info.asName).toBe('GOOGLE');
   });
 
+  it('keeps all origins but only fetches a name for the first', async () => {
+    mockFetch.mockResolvedValueOnce(Response.json({
+      Status: 0, Answer: [{ type: 16, TTL: 60, data: '123 234 123 | 1.1.1.0/24 | AU' }]
+    })).mockResolvedValueOnce(Response.json({ Status: 0, Answer: [] }));
+    const result = await lookupAsn('1.1.1.1');
+    expect(result.origins).toEqual([123, 234]);
+    expect(result.asn).toBe(123);
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('skips special-purpose addresses', async () => {
+    expect((await lookupAsn('10.1.2.3')).asn).toBeNull();
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
   it('returns nulls for non-IPs', async () => {
     const info = await lookupAsn('not-an-ip');
     expect(info.asn).toBeNull();

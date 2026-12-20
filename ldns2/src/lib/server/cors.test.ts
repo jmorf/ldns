@@ -14,7 +14,10 @@ describe('isAllowedOrigin', () => {
     ['chrome-extension://ehgkpjkmaichihneengcigkaoejmcofn', true], // published Chrome ID
     ['chrome-extension://caoebmdbbigeealihbnpofijebnoajpm', true], // dev Chrome ID
     ['chrome-extension://abcd', false],
-    ['moz-extension://abcd-1234', true] // any Firefox UUID until we lock down
+    ['moz-extension://abcddcba-1234-4567-8012-aabbccddeeff', true],
+    ['moz-extension://abcd-1234', false],
+    ['moz-extension://abcddcba-1234-4567-8012-aabbccddeeff/path', false],
+    ['null', false]
   ])('isAllowedOrigin(%j) = %s', (origin, expected) => {
     expect(isAllowedOrigin(origin)).toBe(expected);
   });

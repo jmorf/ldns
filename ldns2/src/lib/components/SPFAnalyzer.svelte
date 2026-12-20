@@ -1,38 +1,20 @@
 <script lang="ts">
-    import Badge from '$lib/components/ui/badge.svelte';
-    import type { BadgeVariant } from '$lib/components/ui/badge.svelte';
+    import { isSpfRecord, spfTerms } from '@ldns/core/parsers';
+    import type { DnsRecordResult } from '@ldns/core/types';
+    import Badge from '#lib/components/ui/badge.svelte';
+    import type { BadgeVariant } from '#lib/components/ui/badge.svelte';
     import { CheckCircle, AlertCircle, ShieldCheck } from 'lucide-svelte';
     
     interface Props {
-        txtRecords?: any[];
+        txtRecords?: DnsRecordResult[];
         variant?: "compact" | "detailed";
     }
 
     let { txtRecords = [], variant = "detailed" }: Props = $props();
 
-    // Find SPF records from TXT records
-    const spfRecords = $derived(() => {
-        return txtRecords.filter(record => {
-            if (!record || !record.data) return false;
-            // Remove quotes and normalize the data - handle both single and double quotes
-            let normalizedData = record.data.trim();
-            // Remove surrounding quotes (both single and double)
-            normalizedData = normalizedData.replace(/^["'](.+)["']$/, '$1');
-            // Also try without the ending quote in case it's malformed
-            normalizedData = normalizedData.replace(/^["'](.+)$/, '$1');
-            normalizedData = normalizedData.toLowerCase().trim();
-            return normalizedData.startsWith('v=spf1');
-        });
-    });
+    const spfRecords = $derived(txtRecords.filter(record => isSpfRecord(record.data)));
 
-    // Parse SPF record with comprehensive validation
     function parseSPF(spfRecord: string) {
-        // Remove quotes if present - handle both single and double quotes
-        let cleanRecord = spfRecord.trim();
-        cleanRecord = cleanRecord.replace(/^["'](.+)["']$/, '$1');
-        cleanRecord = cleanRecord.replace(/^["'](.+)$/, '$1');
-        cleanRecord = cleanRecord.trim();
-        
         const mechanisms: Array<{
             type: string,
             value: string,
@@ -54,7 +36,7 @@
         let policy = 'neutral';
         
         // Split by spaces and parse each directive
-        const directives = cleanRecord.split(/\s+/);
+        const directives = spfTerms(spfRecord.toLowerCase());
         
         for (const directive of directives) {
             if (!directive.trim()) continue;
@@ -391,11 +373,11 @@
 
     function getPolicyDescription(policy: string): string {
         switch (policy) {
-            case '-all': return 'Hard fail - reject all others';
-            case '~all': return 'Soft fail - mark as spam';
+            case '-all': return 'Remaining senders fail SPF';
+            case '~all': return 'Remaining senders soft fail SPF';
             case '+all': return 'Pass - allow all others';
             case '?all': return 'Neutral - no policy';
-            case 'all': return 'Neutral - no policy';
+            case 'all': return 'Pass for all remaining senders';
             default: return 'Unknown policy';
         }
     }
@@ -431,8 +413,8 @@
     }
 
     // Analyze all SPF records
-    const spfAnalysis = $derived(() => {
-        if (spfRecords().length === 0) {
+    const spfAnalysis = $derived.by(() => {
+        if (spfRecords.length === 0) {
             return {
                 hasSpf: false,
                 records: [],
@@ -441,7 +423,7 @@
             };
         }
 
-        const records = spfRecords().map((record: any) => ({
+        const records = spfRecords.map((record: any) => ({
             record: record.data,
             parsed: parseSPF(record.data),
             ttl: record.TTL || record.ttl
@@ -452,7 +434,7 @@
 
         // Check for multiple SPF records (RFC violation)
         if (records.length > 1) {
-            issues.push('Multiple SPF records found - RFC 7208 requires exactly one SPF record per domain');
+            issues.push('Multiple SPF records cause an SPF permanent error. Publish one policy.');
             hasErrors = true;
         }
 
@@ -460,12 +442,6 @@
         records.forEach((record: any, index: number) => {
             const { mechanisms, modifiers } = record.parsed;
             
-            // Check for missing policy directive
-            const hasPolicy = mechanisms.some((m: any) => m.type === 'all');
-            if (!hasPolicy) {
-                issues.push(`Record ${index + 1}: Missing terminating mechanism (all) - emails may be accepted by default`);
-            }
-
             // Check for invalid mechanisms
             const invalidMechanisms = mechanisms.filter((m: any) => !m.valid);
             if (invalidMechanisms.length > 0) {
@@ -486,13 +462,6 @@
                 issues.push(`Record ${index + 1}: Too many DNS lookups (${totalLookups}/10 max) - may cause SPF evaluation to fail`);
             }
 
-            // Check for redirect with other mechanisms
-            const hasRedirect = modifiers.some((m: any) => m.type === 'redirect');
-            const hasMechanisms = mechanisms.length > 0;
-            if (hasRedirect && hasMechanisms) {
-                issues.push(`Record ${index + 1}: Redirect modifier used with mechanisms - redirect will be ignored`);
-            }
-
             // Check for deprecated ptr mechanism
             const hasPtrMechanism = mechanisms.some((m: any) => m.type === 'ptr');
             if (hasPtrMechanism) {
@@ -502,7 +471,7 @@
             // Check for overly permissive policy
             const allMechanism = mechanisms.find((m: any) => m.type === 'all');
             if (allMechanism && allMechanism.qualifier === '+') {
-                issues.push(`Record ${index + 1}: Overly permissive +all policy allows anyone to send email for this domain`);
+                issues.push(`Record ${index + 1}: All remaining senders pass SPF`);
             }
 
             // Check for invalid modifiers
@@ -528,12 +497,12 @@
     <!-- Compact view -->
     <div class="flex items-center gap-2">
         <ShieldCheck class="w-4 h-4 text-blue-400" />
-        {#if spfAnalysis().hasSpf}
-            <Badge variant={spfAnalysis().valid ? 'green' : 'red'} class="text-xs">
-                SPF {spfAnalysis().valid ? 'Valid' : 'Invalid'}
+        {#if spfAnalysis.hasSpf}
+            <Badge variant={spfAnalysis.valid ? 'green' : 'red'} class="text-xs">
+                SPF {spfAnalysis.valid ? 'Parsed' : 'Invalid'}
             </Badge>
             <span class="text-xs text-fg-muted">
-                {spfRecords().length} record{spfRecords().length !== 1 ? 's' : ''}
+                {spfRecords.length} record{spfRecords.length !== 1 ? 's' : ''}
             </span>
         {:else}
             <Badge variant="red" class="text-xs">
@@ -547,9 +516,9 @@
         <div class="flex items-center gap-2 mb-3">
             <ShieldCheck class="w-5 h-5 text-blue-400" />
             <h3 class="text-lg font-semibold text-fg">SPF Record Analysis</h3>
-            {#if spfAnalysis().hasSpf}
-                <Badge variant={spfAnalysis().valid ? 'green' : 'red'} class="text-sm">
-                    {spfAnalysis().valid ? 'Valid' : 'Invalid'}
+            {#if spfAnalysis.hasSpf}
+                <Badge variant={spfAnalysis.valid ? 'green' : 'red'} class="text-sm">
+                    {spfAnalysis.valid ? 'Parsed' : 'Invalid'}
                 </Badge>
             {:else}
                 <Badge variant="red" class="text-sm">
@@ -558,13 +527,13 @@
             {/if}
         </div>
 
-        {#if !spfAnalysis().hasSpf}
+        {#if !spfAnalysis.hasSpf}
             <!-- No SPF record -->
             <div class="text-fg-muted text-sm">
-                No SPF (Sender Policy Framework) record was found. This means anyone can send emails claiming to be from this domain.
+                No SPF record was found at this name.
             </div>
             <div class="text-fg-muted text-sm mt-2">
-                <strong>Recommendation:</strong> Add an SPF record to prevent email spoofing.
+                <strong>Recommendation:</strong> Check SPF for the envelope sender domain. Check DKIM and DMARC separately.
             </div>
         {:else}
             <div class="space-y-4">
@@ -574,27 +543,27 @@
                     <div class="grid grid-cols-2 sm:grid-cols-3 gap-4">
                         <div>
                             <div class="text-xs text-fg-muted">Records Found</div>
-                            <div class="text-lg font-semibold text-fg">{spfRecords().length}</div>
+                            <div class="text-lg font-semibold text-fg">{spfRecords.length}</div>
                         </div>
                         <div>
-                            <div class="text-xs text-fg-muted">Validity Status</div>
-                            <div class="text-lg font-semibold {spfAnalysis().valid ? 'text-ok-400' : 'text-bad-400'}">
-                                {spfAnalysis().valid ? 'Valid' : 'Invalid'}
+                            <div class="text-xs text-fg-muted">Syntax check</div>
+                            <div class="text-lg font-semibold {spfAnalysis.valid ? 'text-ok-400' : 'text-bad-400'}">
+                                {spfAnalysis.valid ? 'Parsed' : 'Invalid'}
                             </div>
                         </div>
                         <div>
                             <div class="text-xs text-fg-muted">Issues Found</div>
-                            <div class="text-lg font-semibold text-fg">{spfAnalysis().issues.length}</div>
+                            <div class="text-lg font-semibold text-fg">{spfAnalysis.issues.length}</div>
                         </div>
                     </div>
                 </div>
 
                 <!-- Issues -->
-                {#if spfAnalysis().issues.length > 0}
+                {#if spfAnalysis.issues.length > 0}
                     <div class="space-y-2">
                         <h4 class="text-md font-medium text-fg">Issues & Warnings</h4>
-                        {#each spfAnalysis().issues as issue}
-                            {@const isError = issue.includes('Invalid') || issue.includes('Multiple SPF records')}
+                        {#each spfAnalysis.issues as issue}
+                            {const isError = $derived(issue.includes('Invalid') || issue.includes('Multiple SPF records'))}
                             <div class="{isError ? 'bg-bad-500/10 border border-bad-500/30' : 'bg-warn-500/10 border border-warn-500/30'} rounded p-2">
                                 <div class="{isError ? 'text-bad-400' : 'text-warn-400'} text-sm">{issue}</div>
                             </div>
@@ -603,7 +572,7 @@
                 {/if}
 
                 <!-- SPF Records -->
-                {#each spfAnalysis().records as record, index}
+                {#each spfAnalysis.records as record, index}
                     <div class="space-y-3">
                         <h4 class="text-md font-medium text-fg border-b border-line-strong pb-1">
                             SPF Record {index + 1} {record.ttl ? `(TTL: ${record.ttl})` : ''}

@@ -1,16 +1,20 @@
 <script lang="ts">
-  import { domain } from '$lib/state.svelte';
+  import { getDomain } from '#lib/state.svelte.ts';
   import { onMount } from 'svelte';
-  import { page } from '$app/stores';
-  import { proxy, type SubdomainsResult } from '$lib/proxy-client';
-  import SEOToolPage from '$lib/components/SEOToolPage.svelte';
-  import SEO from '$lib/components/SEO.svelte';
-  import RefreshButton from '$lib/components/RefreshButton.svelte';
-  import ShareButton from '$lib/components/ShareButton.svelte';
-  import CopyButton from '$lib/components/CopyButton.svelte';
-  import SkeletonRows from '$lib/components/SkeletonRows.svelte';
+  import { page } from '$app/state';
+  import { proxy, type SubdomainsResult } from '#lib/proxy-client.ts';
+  import SEOToolPage from '#lib/components/SEOToolPage.svelte';
+  import SEO from '#lib/components/SEO.svelte';
+  import RefreshButton from '#lib/components/RefreshButton.svelte';
+  import ShareButton from '#lib/components/ShareButton.svelte';
+  import CopyButton from '#lib/components/CopyButton.svelte';
+  import SkeletonRows from '#lib/components/SkeletonRows.svelte';
   import { Search, Download, AlertTriangle, Clock, Activity } from 'lucide-svelte';
-  import { SUBDOMAINS_PAGE } from '$lib/utils/seoContent';
+  import { SUBDOMAINS_PAGE } from '#lib/utils/seoContent.ts';
+
+  import { csvCell } from '@ldns/core/csv';
+
+  const domain = getDomain();
 
   // Cap rendered rows so domains with massive CT corpora (google.com,
   // cloudflare.com, …) don't lock up the browser trying to mount tens of
@@ -26,7 +30,7 @@
     loading = true;
     networkError = '';
     try {
-      result = await proxy.subdomains(domain.name, { force });
+      result = await proxy.subdomains(domain.name, { force, signal: domain.signal });
     } catch (e) {
       networkError = e instanceof Error ? e.message : 'Subdomain discovery failed';
     } finally {
@@ -46,7 +50,7 @@
   }
   function exportCsv() {
     if (!subdomains.length) return;
-    const csv = 'subdomain\n' + filtered.map((s) => `"${s.replace(/"/g, '""')}"`).join('\n');
+    const csv = 'subdomain\n' + filtered.map(csvCell).join('\n');
     const blob = new Blob([csv], { type: 'text/csv' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -107,7 +111,7 @@
   }
 </script>
 
-<SEO title={SUBDOMAINS_PAGE.title($page.params.domain ?? '')} description={SUBDOMAINS_PAGE.description($page.params.domain ?? '')} />
+<SEO title={SUBDOMAINS_PAGE.title(page.params.domain ?? '')} description={SUBDOMAINS_PAGE.description(page.params.domain ?? '')} />
 
 <SEOToolPage config={SUBDOMAINS_PAGE} domainName={domain.name} isLoading={loading && !result} error={networkError}>
   {#snippet actions()}
@@ -118,7 +122,7 @@
   {#if loading && !result}
     <SkeletonRows rows={5} />
   {:else if failure}
-    {@const Icon = failureIcon(failure.reason)}
+    {const Icon = $derived(failureIcon(failure.reason))}
     <div class="bg-surface-2 border border-line rounded-xl p-6">
       <div class="flex items-start gap-4">
         <div class="flex-shrink-0 w-10 h-10 rounded-full bg-warn-500/15 border border-warn-500/30 flex items-center justify-center">
@@ -150,14 +154,24 @@
         <p class="text-[11px] text-fg-subtle leading-relaxed">
           Subdomain discovery uses crt.sh, a free public Certificate Transparency log search.
           When that service is overloaded or down, no other LDNS data is affected: try the
-          <a href="/{domain.name}" class="text-primary-400 hover:underline">DNS</a>,
-          <a href="/{domain.name}/server" class="text-primary-400 hover:underline">server</a>, or
-          <a href="/{domain.name}/security" class="text-primary-400 hover:underline">security</a> tools instead.
+          <a href="/{domain.name}{domain.queryConfig.search}" class="text-primary-400 hover:underline">DNS</a>,
+          <a href="/{domain.name}/server{domain.queryConfig.search}" class="text-primary-400 hover:underline">server</a>, or
+          <a href="/{domain.name}/security{domain.queryConfig.search}" class="text-primary-400 hover:underline">security</a> tools instead.
         </p>
       </div>
     </div>
   {:else if success}
     <div class="space-y-3">
+      <p class="text-xs text-fg-muted">
+        Certificate names via {success.source}. {#if success.observedAt}Checked {new Date(success.observedAt).toLocaleString()}.{/if}
+        A logged name may not resolve or serve traffic.
+      </p>
+      {#if success.wildcards?.length}
+        <details class="text-xs text-fg-muted">
+          <summary class="cursor-pointer">Wildcard patterns ({success.wildcards.length})</summary>
+          <pre class="mt-2 font-mono overflow-auto max-h-40">{success.wildcards.join('\n')}</pre>
+        </details>
+      {/if}
       <div class="flex items-center justify-between gap-3 pb-2 border-b border-line">
         <p class="text-sm text-fg-muted">
           <span class="text-fg font-medium tabular-nums">{filtered.length.toLocaleString()}</span>
@@ -199,7 +213,6 @@
         <p class="text-center text-sm text-fg-subtle py-6">No subdomains match the filter.</p>
       {/if}
 
-      <p class="text-[10px] text-fg-subtle text-center">Subdomains via crt.sh public Certificate Transparency log search · cached at the edge.</p>
     </div>
   {/if}
 </SEOToolPage>

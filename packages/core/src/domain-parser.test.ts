@@ -139,3 +139,8 @@ describe('extractDomainFromUrl', () => {
     expect(extractDomainFromUrl('https://example.com:8080/path')).toBe('example.com');
   });
 });
+
+it('keeps private tenant names separate outside registration lookups', () => {
+  expect(parseDomain('www.team.github.io').rootDomain).toBe('team.github.io');
+  expect(parseDomain('github.io').rootDomain).toBe('github.io');
+});

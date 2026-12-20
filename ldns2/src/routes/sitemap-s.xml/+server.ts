@@ -1,5 +1,5 @@
-import { WEBSITE, static_pages } from '$lib/sitemap-data';
-import { serveCached } from '$lib/server/edge-cache';
+import { WEBSITE, static_pages } from '#lib/sitemap-data.ts';
+import { serveCached } from '#lib/server/edge-cache.ts';
 import type { RequestHandler } from './$types';
 
 export const GET: RequestHandler = async (event) => {

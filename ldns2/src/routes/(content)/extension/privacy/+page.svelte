@@ -1,12 +1,12 @@
 <script lang="ts">
   import { ArrowLeft } from 'lucide-svelte';
-  import Eyebrow from '$lib/components/Eyebrow.svelte';
-  import SEO from '$lib/components/SEO.svelte';
+  import Eyebrow from '#lib/components/Eyebrow.svelte';
+  import SEO from '#lib/components/SEO.svelte';
 </script>
 
 <SEO
   title="Extension Privacy Policy"
-  description="Privacy policy for the LDNS browser extension. No data collection, no tracking, no analytics."
+  description="How the LDNS Chrome and Firefox extension handles lookups, local storage and browser permissions."
 />
 
 <div class="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
@@ -18,41 +18,51 @@
   <Eyebrow text="legal" />
   <h1 class="text-3xl sm:text-4xl font-semibold tracking-tight text-fg mb-2">Privacy Policy</h1>
   <p class="text-fg-muted">LDNS browser extension. Chrome & Firefox</p>
-  <p class="text-sm text-fg-subtle mt-1">Last updated: August 2026</p>
+  <p class="text-sm text-fg-subtle mt-1">Updated December 20, 2026</p>
 
   <div class="mt-10 space-y-10">
     <section>
-      <h2 class="text-xl font-semibold text-fg mb-3">Overview</h2>
+      <h2 class="text-xl font-semibold text-fg mb-3">When a lookup runs</h2>
       <p class="text-fg-muted leading-relaxed">
-        LDNS is a browser extension that provides DNS, WHOIS/RDAP, email security, and server
-        information lookups. It is built to protect your privacy and to be transparent about
-        exactly where data goes.
+        The extension has no lookup backend, analytics, advertising or account system. Your browser
+        contacts DNS resolvers, public data services and the sites you ask it to inspect directly.
+      </p>
+      <p class="text-fg-muted leading-relaxed mt-2">
+        Opening LDNS starts a DNS lookup for the active HTTP or HTTPS tab when it has a supported
+        domain. LDNS can restore your last manual lookup for five minutes if you return to the same
+        domain or open it on a tab without a web domain. The optional side panel follows the active
+        tab while it displays that tab's domain. It looks up each new hostname using the selected tool and any enabled comparison.
+      </p>
+      <p class="text-fg-muted leading-relaxed mt-2">
+        RDAP, Email and Server lookups start when you open those tabs or request a full JSON export.
+        Comparison and subdomain scans require separate actions. Downloads are generated locally. Previous DNS answers stay in memory for comparison when you refresh.
       </p>
     </section>
 
     <section>
-      <h2 class="text-xl font-semibold text-fg mb-4">Data collection</h2>
-      <h3 class="text-base font-medium text-fg mb-2">What LDNS does not collect</h3>
+      <h2 class="text-xl font-semibold text-fg mb-4">What stays in the browser</h2>
       <ul class="list-disc list-inside text-fg-muted space-y-1 leading-relaxed">
-        <li>Does NOT collect any personal information</li>
-        <li>Does NOT track your browsing history or read page content</li>
-        <li>Does NOT send your lookups to LDNS servers. The extension has no backend</li>
-        <li>Does NOT use analytics or tracking services in the extension</li>
-        <li>Does NOT sell or share any data with third parties</li>
+        <li>Local storage holds up to ten recent searches, the selected resolver, theme and display settings, the optional CertSpotter key and counters for the review prompt.</li>
+        <li>Session storage remembers the last lookup and the active tab's hostname for reopening the popup.</li>
+        <li>Private windows skip saved searches, session lookups and review counts. Direct lookup requests still run.</li>
+        <li>Each popup or side panel reuses up to 128 results for 30 seconds to one hour, depending on the check. Closing it clears that in-memory cache.</li>
       </ul>
-
-      <h3 class="text-base font-medium text-fg mt-6 mb-2">What stays on your device</h3>
-      <p class="text-fg-muted leading-relaxed">The following data is stored locally in your browser using the extension storage API:</p>
-      <ul class="list-disc list-inside text-fg-muted space-y-1 leading-relaxed mt-2">
-        <li><strong class="text-fg">Recent searches:</strong> the last 10 domains you've looked up</li>
-        <li><strong class="text-fg">Preferences:</strong> your selected DNS provider and theme preference</li>
-      </ul>
-      <p class="text-fg-muted leading-relaxed mt-2">This data never leaves your browser and can be cleared at any time.</p>
     </section>
 
     <section>
       <h2 class="text-xl font-semibold text-fg mb-4">Third-party services</h2>
-      <p class="text-fg-muted leading-relaxed mb-3">When you perform a lookup, the queried <strong class="text-fg">domain name</strong> (or, for ASN/geo, an <strong class="text-fg">IP address</strong>), and nothing else, is sent to one or more of the following public services:</p>
+      <p class="text-fg-muted leading-relaxed mb-3">
+        LDNS extracts the hostname from web addresses and discards paths, queries and credentials.
+        Services receive the names or addresses needed for each check and can see your connection's
+        IP address. The optional CertSpotter API key goes only to api.certspotter.com.
+        Firefox discloses hostname lookups as browsing activity and asks before using a saved
+        CertSpotter key. If you decline, scans continue without the key.
+      </p>
+      <p class="text-fg-muted leading-relaxed mb-3">
+        Opening a report on ldns.com shares the hostname and any nondefault resolver with the site.
+        The GitHub feedback link sends the browser and extension versions in the draft URL when
+        opened. Posting an issue requires a separate action.
+      </p>
       <div class="overflow-x-auto bg-surface-2 border border-line rounded-xl">
         <table class="w-full text-sm">
           <thead class="text-left text-fg-subtle border-b border-line">
@@ -65,28 +75,43 @@
           <tbody class="divide-y divide-line">
             <tr>
               <td class="py-2 px-4 text-fg">Cloudflare DNS</td>
-              <td class="py-2 px-4 text-fg-muted">DNS-over-HTTPS queries (default resolver)</td>
+              <td class="py-2 px-4 text-fg-muted">Default resolver, ASN queries and DNSSEC checks unless Google is selected for DNSSEC</td>
               <td class="py-2 px-4"><a href="https://www.cloudflare.com/privacypolicy/" target="_blank" rel="noopener" class="text-primary-400 hover:underline">cloudflare.com/privacypolicy</a></td>
             </tr>
             <tr>
               <td class="py-2 px-4 text-fg">Google DNS</td>
-              <td class="py-2 px-4 text-fg-muted">DNS-over-HTTPS queries (when selected)</td>
+              <td class="py-2 px-4 text-fg-muted">DNS queries when selected or in Compare mode</td>
               <td class="py-2 px-4"><a href="https://policies.google.com/privacy" target="_blank" rel="noopener" class="text-primary-400 hover:underline">policies.google.com/privacy</a></td>
             </tr>
             <tr>
               <td class="py-2 px-4 text-fg">DNS.SB</td>
-              <td class="py-2 px-4 text-fg-muted">DNS-over-HTTPS queries (when selected)</td>
+              <td class="py-2 px-4 text-fg-muted">DNS queries when selected or in Compare mode</td>
               <td class="py-2 px-4"><a href="https://dns.sb/privacy/" target="_blank" rel="noopener" class="text-primary-400 hover:underline">dns.sb/privacy</a></td>
             </tr>
             <tr>
-              <td class="py-2 px-4 text-fg">RDAP.org</td>
-              <td class="py-2 px-4 text-fg-muted">WHOIS/RDAP registration lookups</td>
-              <td class="py-2 px-4 text-fg-muted">Public RDAP bootstrap service</td>
+              <td class="py-2 px-4 text-fg">IANA and the domain registry</td>
+              <td class="py-2 px-4 text-fg-muted">LDNS downloads the IANA directory and queries the registry for the root domain.</td>
+              <td class="py-2 px-4 text-fg-muted">Varies by registry</td>
             </tr>
             <tr>
               <td class="py-2 px-4 text-fg">crt.sh</td>
-              <td class="py-2 px-4 text-fg-muted">Certificate Transparency search (subdomains, TLS cert)</td>
+              <td class="py-2 px-4 text-fg-muted">Subdomain scans and certificate checks when CAA records exist</td>
               <td class="py-2 px-4"><a href="https://crt.sh" target="_blank" rel="noopener" class="text-primary-400 hover:underline">crt.sh</a></td>
+            </tr>
+            <tr>
+              <td class="py-2 px-4 text-fg">CertSpotter</td>
+              <td class="py-2 px-4 text-fg-muted">Subdomain scans when crt.sh is slow or unavailable</td>
+              <td class="py-2 px-4 text-fg-muted">SSLMate</td>
+            </tr>
+            <tr>
+              <td class="py-2 px-4 text-fg">ipwho.is</td>
+              <td class="py-2 px-4 text-fg-muted">Approximate location of the first public IP address for Server results</td>
+              <td class="py-2 px-4 text-fg-muted">ipwho.is</td>
+            </tr>
+            <tr>
+              <td class="py-2 px-4 text-fg">RIPEstat</td>
+              <td class="py-2 px-4 text-fg-muted">Network prefix and origin ASN only when you request route validation</td>
+              <td class="py-2 px-4 text-fg-muted">stat.ripe.net</td>
             </tr>
             <tr>
               <td class="py-2 px-4 text-fg">Team Cymru</td>
@@ -100,36 +125,17 @@
             </tr>
             <tr>
               <td class="py-2 px-4 text-fg">The domain you look up</td>
-              <td class="py-2 px-4 text-fg-muted">Server-info tab issues an HTTP request to read response headers</td>
-              <td class="py-2 px-4 text-fg-muted">: </td>
+              <td class="py-2 px-4 text-fg-muted">Server checks inspect headers and redirects, using HTTPS by default. The tab also checks security.txt and robots.txt.</td>
+              <td class="py-2 px-4 text-fg-muted">Varies by site</td>
             </tr>
           </tbody>
         </table>
       </div>
-      <p class="text-fg-muted leading-relaxed mt-3">When you look up a domain, only the domain name (or IP) is sent to these services. No personal information is transmitted.</p>
-    </section>
-
-    <section>
-      <h2 class="text-xl font-semibold text-fg mb-3">LDNS servers are never contacted</h2>
-      <p class="text-fg-muted leading-relaxed">
-        The extension makes <strong class="text-fg">no requests to ldns.com</strong> or any other
-        LDNS-owned server. Every lookup goes directly from your browser to the public services listed
-        above. There is no backend, no telemetry, and no account.
+      <p class="text-fg-muted leading-relaxed mt-3">
+        Compare mode queries all three resolvers. Reverse DNS, parent CAA and email checks including TLS-RPT use your selected resolver.
+        SPF may reference additional domains and DMARC may check parent domains. LDNS report links open the website
+        when you click them.
       </p>
-      <p class="text-fg-muted leading-relaxed mt-2">
-        The extension does contain links to ldns.com (the header logo and the per-tab "view full
-        report" chips). Those are ordinary links: nothing is sent unless you click one, which opens
-        the site in a new tab like any other link.
-      </p>
-    </section>
-
-    <section>
-      <h2 class="text-xl font-semibold text-fg mb-3">Host permissions</h2>
-      <p class="text-fg-muted leading-relaxed mb-3">This extension requests broad host permissions for the following specific purpose:</p>
-      <ul class="list-disc list-inside text-fg-muted space-y-1 leading-relaxed">
-        <li><strong class="text-fg">Server info tab:</strong> to fetch HTTP headers and trace redirects for any domain you look up</li>
-      </ul>
-      <p class="text-fg-muted leading-relaxed mt-2">This permission is only used when you actively perform a lookup. The extension does not access websites in the background or monitor your browsing.</p>
     </section>
 
     <section>
@@ -157,7 +163,7 @@
             </tr>
             <tr>
               <td class="py-2 px-4 font-mono text-xs text-fg">host_permissions</td>
-              <td class="py-2 px-4 text-fg-muted">Query DNS providers and fetch server information</td>
+              <td class="py-2 px-4 text-fg-muted">Fetch data from public services and inspect HTTP and HTTPS servers across domains. LDNS injects no scripts into the pages you visit.</td>
             </tr>
           </tbody>
         </table>
@@ -168,16 +174,16 @@
       <h2 class="text-xl font-semibold text-fg mb-3">Data security</h2>
       <ul class="list-disc list-inside text-fg-muted space-y-1 leading-relaxed">
         <li>All DNS queries use encrypted DNS-over-HTTPS (DoH)</li>
-        <li>No data is transmitted to LDNS servers, ever. There is no backend to send it to</li>
-        <li>All preferences are stored locally using the browser's secure storage API</li>
+        <li>Both manifests restrict scripts to packaged code and block embedded objects</li>
+        <li>Preferences are stored locally using the browser's storage API</li>
       </ul>
     </section>
 
     <section>
       <h2 class="text-xl font-semibold text-fg mb-3">Your rights</h2>
-      <p class="text-fg-muted leading-relaxed">You can:</p>
       <ul class="list-disc list-inside text-fg-muted space-y-1 leading-relaxed mt-2">
-        <li>Clear your recent searches at any time within the extension</li>
+        <li>Use Clear in Recent searches to remove the list and the saved session lookup</li>
+        <li>Remove a CertSpotter key by clearing the field in Settings</li>
         <li>Uninstall the extension to remove all locally stored data</li>
         <li>Use the extension without any account or registration</li>
       </ul>
@@ -193,12 +199,5 @@
       <p class="text-fg-muted leading-relaxed">For privacy concerns or questions, please visit <a href="/" class="text-primary-400 hover:underline">ldns.com</a>.</p>
     </section>
 
-    <div class="bg-surface-2 border border-line rounded-xl p-5">
-      <p class="text-fg-muted text-sm leading-relaxed">
-        <strong class="text-fg">Summary:</strong> LDNS is a privacy-focused tool. It does not collect,
-        store, or transmit your personal data. All lookups are performed directly between your
-        browser and public DNS / WHOIS services, the extension never contacts ldns.com.
-      </p>
-    </div>
   </div>
 </div>

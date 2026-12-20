@@ -12,14 +12,15 @@
     "./*": "./src/*.ts"
   },
   "scripts": {
+    "check": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest"
   },
   "devDependencies": {
-    "@types/psl": "^1.1.3",
-    "vitest": "^3.0.0"
+    "typescript": "^6.0.0",
+    "vitest": "^4.1.12"
   },
   "dependencies": {
-    "psl": "^1.15.0"
+    "tldts": "^6.1.86"
   }
 }

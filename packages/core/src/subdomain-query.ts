@@ -1,5 +1,5 @@
 import type { SubdomainResult, CertInfo } from './types';
-import { fetchWithTimeout, isAbortOrTimeout } from './fetch-utils';
+import { CT_MAX_BYTES, fetchJson, isAbortOrTimeout } from './fetch-utils';
 import { UpstreamError } from './upstream-errors';
 import { toAsciiDomain } from './domain-parser';
 
@@ -22,6 +22,7 @@ interface CertSpotterEntry {
 }
 
 /** Normalized shape both sources reduce to. */
+type CtRecords = { source: SubdomainResult['source']; rows: CtRecord[] };
 interface CtRecord {
   id: string;
   issuer: string;
@@ -35,7 +36,7 @@ interface CtRecord {
  * is rate-limited PER IP, so the right mode depends on whose IP the request
  * leaves from:
  *
- *  - `race`: query both at once, first answer wins. For the extension,
+ *  - `race`: give crt.sh a head start, then take the first success. For the extension,
  *                 where each request comes from the end user's own IP and so
  *                 every user has their own quota. Best latency.
  *  - `fallback`, only query CertSpotter after crt.sh has already failed. For
@@ -58,17 +59,17 @@ export interface SubdomainOptions {
   certSpotterKey?: string;
 }
 
-async function fetchCrtSh(domain: string, timeoutMs: number, signal?: AbortSignal): Promise<CtRecord[]> {
+async function fetchCrtSh(domain: string, timeoutMs: number, signal?: AbortSignal): Promise<CtRecords> {
   // The wildcard form (%.domain) is what returns SUBDOMAINS. The plain
   // `q=domain` form only matches that exact name, so it is not a usable
   // fallback here even though it is faster.
   const url = `https://crt.sh/?q=%25.${encodeURIComponent(domain)}&output=json&exclude=expired`;
 
   try {
-    const response = await fetchWithTimeout(url, {
+    const { response, data } = await fetchJson(url, {
       headers: { 'Accept': 'application/json' },
       signal
-    }, timeoutMs);
+    }, timeoutMs, CT_MAX_BYTES);
 
     // Carry the status on the error so it can be explained precisely rather
     // than reduced to "CT log query failed (502)".
@@ -81,24 +82,22 @@ async function fetchCrtSh(domain: string, timeoutMs: number, signal?: AbortSigna
 
     // crt.sh flaps: a 200 can carry an HTML or empty body. Validate the shape
     // so the user sees a retryable message instead of a JSON-parse stack.
-    let data: unknown;
-    try {
-      data = await response.json();
-    } catch {
-      throw new UpstreamError('crt.sh returned a malformed response body', { service: 'crt.sh' });
-    }
     if (!Array.isArray(data)) {
       throw new UpstreamError('crt.sh returned a malformed response body', { service: 'crt.sh' });
     }
 
-    return (data as CrtShEntry[]).map((c) => ({
+    const rows = (data as CrtShEntry[]).map((c) => ({
       id: String(c.id),
       issuer: c.issuer_name ?? '',
       notBefore: c.not_before,
       notAfter: c.not_after,
       names: (c.name_value ?? '').split('\n')
     }));
+    return { rows, source: 'crt.sh' };
   } catch (err) {
+    if (err instanceof SyntaxError) {
+      throw new UpstreamError('crt.sh returned a malformed response body', { service: 'crt.sh' });
+    }
     if (isAbortOrTimeout(err)) {
       throw new UpstreamError('crt.sh request timed out', { service: 'crt.sh' });
     }
@@ -111,19 +110,20 @@ async function fetchCertSpotter(
   timeoutMs: number,
   signal?: AbortSignal,
   apiKey?: string
-): Promise<CtRecord[]> {
+): Promise<CtRecords> {
   const url =
     `https://api.certspotter.com/v1/issuances?domain=${encodeURIComponent(domain)}` +
     '&include_subdomains=true&expand=dns_names&expand=issuer';
 
   try {
-    const response = await fetchWithTimeout(url, {
+    const { response, data } = await fetchJson(url, {
       headers: {
         'Accept': 'application/json',
         ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {})
       },
+      redirect: 'manual',
       signal
-    }, timeoutMs);
+    }, timeoutMs, CT_MAX_BYTES);
 
     // 429 is the unauthenticated hourly cap. Treat as a normal failure so the
     // crt.sh result still wins the race.
@@ -133,117 +133,58 @@ async function fetchCertSpotter(
         service: 'CertSpotter'
       });
     }
-    const data = await response.json();
     if (!Array.isArray(data)) throw new Error('CertSpotter returned an invalid response.');
 
-    return (data as CertSpotterEntry[]).map((c) => ({
+    const rows = (data as CertSpotterEntry[]).map((c) => ({
       id: String(c.id),
       issuer: c.issuer?.friendly_name ?? '',
       notBefore: c.not_before,
       notAfter: c.not_after,
       names: c.dns_names ?? []
     }));
+    return { rows, source: 'CertSpotter' };
   } catch (err) {
     if (isAbortOrTimeout(err)) throw new UpstreamError('CertSpotter request timed out', { service: 'CertSpotter' });
     throw err;
   }
 }
 
-/**
- * Hedged request: start `primary`, and only start `secondary` if primary has
- * not answered within `delayMs` (or fails sooner). First success wins.
- *
- * Firing both immediately would be simpler, but it spends a CertSpotter query
- * on every single scan even when crt.sh is perfectly healthy, and
- * CertSpotter's unauthenticated tier is a limited per-IP budget. Hedging keeps
- * essentially all of the latency benefit (crt.sh answers in under a second
- * when it is well) while reserving the second source for the cases that
- * actually need rescuing.
- */
-function hedge<T>(primary: Promise<T>, startSecondary: () => Promise<T>, delayMs: number): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    let settled = false;
-    let secondary: Promise<T> | null = null;
-    let primaryErr: unknown;
-    let secondaryErr: unknown;
-    let primaryDone = false;
-    let secondaryDone = false;
-
-    const done = (fn: () => void) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      fn();
-    };
-
-    const bothFailed = () => {
-      if (primaryDone && secondaryDone) {
-        // Report the primary error, but say the backup failed too. Otherwise
-        // the user is told "crt.sh had a gateway error, try again" when the
-        // fallback is also unavailable and retrying will not help either.
-        const backup =
-          secondaryErr instanceof UpstreamError && secondaryErr.status === 429
-            ? 'The backup source (CertSpotter) is also rate-limited right now, so a retry is unlikely to help for a few minutes.'
-            : 'The backup source (CertSpotter) failed as well.';
-        if (primaryErr instanceof UpstreamError) {
-          primaryErr.note = backup;
-        }
-        done(() => reject(primaryErr ?? secondaryErr));
-      }
-    };
-
-    const launchSecondary = () => {
-      if (secondary || settled) return;
-      secondary = startSecondary();
-      secondary.then(
-        (v) => done(() => resolve(v)),
-        (e) => {
-          secondaryErr = e;
-          secondaryDone = true;
-          bothFailed();
-        }
-      );
-    };
-
-    const timer = setTimeout(launchSecondary, delayMs);
-
-    primary.then(
-      (v) => done(() => resolve(v)),
-      (e) => {
-        primaryErr = e;
-        primaryDone = true;
-        // Don't wait out the hedge delay once the primary has already failed.
-        launchSecondary();
-        bothFailed();
-      }
-    );
-  });
+/** Start the backup after 2.5 seconds or on the first failure, whichever comes first. */
+async function raceSources(domain: string, timeoutMs: number, options: SubdomainOptions) {
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  const { signal, certSpotterKey } = options;
+  signal?.throwIfAborted();
+  signal?.addEventListener('abort', cancel, { once: true });
+  const primary = fetchCrtSh(domain, timeoutMs, controller.signal);
+  let cancelDelay: () => void = () => {};
+  try {
+    const delay = new Promise<undefined>(resolve => {
+      const timer = setTimeout(resolve, 2500);
+      cancelDelay = () => clearTimeout(timer);
+    });
+    const fast = await Promise.race([primary.catch(() => undefined), delay]);
+    if (fast) return fast;
+    signal?.throwIfAborted();
+    const backup = fetchCertSpotter(domain, timeoutMs, controller.signal, certSpotterKey);
+    return await Promise.any([primary, backup]);
+  } catch (err) {
+    if (!(err instanceof AggregateError)) throw err;
+    const [first, second] = err.errors;
+    if (first instanceof UpstreamError) {
+      first.note = second instanceof UpstreamError && second.status === 429
+        ? 'The backup source (CertSpotter) is also rate-limited right now. Try again in a few minutes.'
+        : 'The backup source (CertSpotter) failed as well.';
+    }
+    throw first;
+  } finally {
+    cancelDelay();
+    signal?.removeEventListener('abort', cancel);
+    cancel();
+  }
 }
 
-/** How long to give crt.sh alone before bringing in the second source. */
-const HEDGE_DELAY_MS = 2_500;
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-/**
- * Discover subdomains from Certificate Transparency logs.
- * Deduplicates, strips wildcards, and sorts alphabetically.
- *
- * Reliability strategy. Crt.sh is the most complete CT source but also the
- * least reliable: it rate-limits hard per IP and buckles under load, which is
- * what made this tool time out so often. So:
- *
- *   1. `race` (extension): query crt.sh and CertSpotter concurrently and take
- *      whichever answers FIRST. We don't wait for both. The point is latency,
- *      and either source alone gives a useful answer.
- *   2. `fallback` (site): try crt.sh; only if it fails, rescue with
- *      CertSpotter. See CertSpotterMode for why the mode differs by caller.
- *   3. Either way, a final backoff-and-retry against crt.sh. The backoff
- *      matters: crt.sh's failures are dominated by transient overload, and
- *      retrying instantly just gets rejected again.
- *
- * Worst case is ~12s + 0.8s + 10s, inside the Cloudflare Worker budget.
- */
+/** Discover unique, sorted subdomains with one retry after a transient failure. */
 export async function discoverSubdomains(
   domain: string,
   options: SubdomainOptions = {}
@@ -251,19 +192,11 @@ export async function discoverSubdomains(
   const { signal, certSpotter = 'off', certSpotterKey } = options;
   const asciiDomain = toAsciiDomain(domain).toLowerCase();
 
-  const attempt = (timeoutMs: number) => {
-    const primary = fetchCrtSh(asciiDomain, timeoutMs, signal);
-    if (certSpotter === 'race') {
-      return hedge(
-        primary,
-        () => fetchCertSpotter(asciiDomain, timeoutMs, signal, certSpotterKey),
-        HEDGE_DELAY_MS
-      );
-    }
-    return primary;
-  };
+  const attempt = (timeoutMs: number) => certSpotter === 'race'
+    ? raceSources(asciiDomain, timeoutMs, options)
+    : fetchCrtSh(asciiDomain, timeoutMs, signal);
 
-  let data: CtRecord[];
+  let data: CtRecords;
   try {
     data = await attempt(12_000);
   } catch (firstErr) {
@@ -280,8 +213,10 @@ export async function discoverSubdomains(
       }
     }
 
-    if (signal?.aborted) throw firstErr;
-    await sleep(800);
+    if (firstErr instanceof RangeError) throw firstErr;
+    signal?.throwIfAborted();
+    await new Promise(resolve => setTimeout(resolve, 800));
+    signal?.throwIfAborted();
     try {
       data = await attempt(10_000);
     } catch {
@@ -294,15 +229,17 @@ export async function discoverSubdomains(
 }
 
 /** Reduce CT records to the deduplicated, sorted subdomain list. */
-function toResult(data: CtRecord[], asciiDomain: string): SubdomainResult {
+function toResult({ rows, source }: CtRecords, asciiDomain: string): SubdomainResult {
+  const wildcards = new Set<string>();
   const subdomainSet = new Set<string>();
   const certificates: CertInfo[] = [];
 
-  for (const cert of data) {
+  for (const cert of rows) {
     for (const name of cert.names) {
-      const clean = name.trim().toLowerCase().replace(/^\*\./, '');
+      const clean = name.trim().toLowerCase().replace(/\.$/, '');
       if (clean && clean !== asciiDomain && clean.endsWith(`.${asciiDomain}`)) {
-        subdomainSet.add(clean);
+        if (clean.startsWith('*.')) wildcards.add(clean);
+        else if (!clean.includes('*')) subdomainSet.add(clean);
       }
     }
 
@@ -320,6 +257,8 @@ function toResult(data: CtRecord[], asciiDomain: string): SubdomainResult {
   const subdomains = Array.from(subdomainSet).sort();
 
   return {
+    source,
+    wildcards: [...wildcards].sort(),
     subdomains,
     total: subdomains.length,
     certificates

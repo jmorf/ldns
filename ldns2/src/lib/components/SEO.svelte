@@ -1,7 +1,7 @@
 <script lang="ts">
-    import { page } from "$app/stores";
-    import { browser } from "$app/environment";
-    import { jsonLdScript } from "$lib/utils/jsonLdScript";
+    import { page } from "$app/state";
+    import { browser } from "$app/env";
+    import { jsonLdScript } from "#lib/utils/jsonLdScript.ts";
 
     interface Props {
         title?: string;
@@ -24,7 +24,7 @@
     // If no image is supplied, derive a per-page OG from the dynamic generator.
     // Strip the leading slash; everything after `/` becomes the OG path so the
     // route shows the same domain + tool the page is showing.
-    const ogPath = $derived($page.url.pathname.replace(/^\//, ''));
+    const ogPath = $derived(page.url.pathname.replace(/^\//, ''));
     const computedImage = $derived(image ?? `/og/${ogPath || 'ldns.com'}`);
 
     // Make sure we react to page changes using Svelte 5 effects
@@ -52,13 +52,13 @@
             
             const ogUrl = document.querySelector('meta[property="og:url"]');
             if (ogUrl) {
-                ogUrl.setAttribute('content', `https://${domain}${$page.url.pathname}`);
+                ogUrl.setAttribute('content', `https://${domain}${page.url.pathname}`);
             }
         }
     });
 
     // Construct full URLs using Svelte 5 runes
-    const fullUrl = $derived(`https://${domain}${$page.url.pathname}`);
+    const fullUrl = $derived(`https://${domain}${page.url.pathname}`);
     const fullImageUrl = $derived(
         computedImage.startsWith("http") ? computedImage : `https://${domain}${computedImage}`,
     );

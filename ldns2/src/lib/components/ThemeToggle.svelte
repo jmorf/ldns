@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Sun, Moon, Monitor } from 'lucide-svelte';
-  import { theme } from '$lib/theme.svelte';
+  import { theme } from '#lib/theme.svelte.ts';
 </script>
 
 <button

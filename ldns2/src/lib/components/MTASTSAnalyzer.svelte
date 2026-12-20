@@ -1,6 +1,6 @@
 <script lang="ts">
-    import Badge from '$lib/components/ui/badge.svelte';
-    import type { BadgeVariant } from '$lib/components/ui/badge.svelte';
+    import Badge from '#lib/components/ui/badge.svelte';
+    import type { BadgeVariant } from '#lib/components/ui/badge.svelte';
     import { CheckCircle, AlertCircle, Lock } from 'lucide-svelte';
     import CopyButton from "./CopyButton.svelte";
     
@@ -83,7 +83,7 @@
     }
 
     // Analyze MTA-STS records
-    const mtaStsAnalysis = $derived(() => {
+    const mtaStsAnalysis = $derived.by(() => {
         if (!mtaStsRecords || mtaStsRecords.length === 0) {
             return {
                 hasMtaSts: false,
@@ -139,7 +139,7 @@
 
         // Note about policy file
         if (!hasErrors) {
-            issues.push('Note: MTA-STS also requires a policy file at https://mta-sts.domain/.well-known/mta-sts.txt');
+            issues.push('Note: Only DNS was checked. The MTA-STS HTTPS policy file was not verified.');
         }
 
         return {
@@ -155,9 +155,9 @@
     <!-- Compact view -->
     <div class="flex items-center gap-2">
         <Lock class="w-4 h-4 text-blue-400" />
-        {#if mtaStsAnalysis().hasMtaSts}
-            <Badge variant={mtaStsAnalysis().valid ? 'green' : 'red'} class="text-xs">
-                MTA-STS {mtaStsAnalysis().valid ? 'Valid' : 'Invalid'}
+        {#if mtaStsAnalysis.hasMtaSts}
+            <Badge variant={mtaStsAnalysis.valid ? 'green' : 'red'} class="text-xs">
+                MTA-STS {mtaStsAnalysis.valid ? 'TXT parsed' : 'Review TXT'}
             </Badge>
         {:else}
             <Badge variant="gray" class="text-xs">
@@ -171,9 +171,9 @@
         <div class="flex items-center gap-2 mb-3">
             <Lock class="w-5 h-5 text-blue-400" />
             <h3 class="text-lg font-semibold text-fg">MTA-STS Record Analysis</h3>
-            {#if mtaStsAnalysis().hasMtaSts}
-                <Badge variant={mtaStsAnalysis().valid ? 'green' : 'red'} class="text-sm">
-                    {mtaStsAnalysis().valid ? 'Valid' : 'Invalid'}
+            {#if mtaStsAnalysis.hasMtaSts}
+                <Badge variant={mtaStsAnalysis.valid ? 'green' : 'red'} class="text-sm">
+                    {mtaStsAnalysis.valid ? 'TXT parsed' : 'Review TXT'}
                 </Badge>
             {:else}
                 <Badge variant="gray" class="text-sm">
@@ -182,7 +182,7 @@
             {/if}
         </div>
 
-        {#if !mtaStsAnalysis().hasMtaSts}
+        {#if !mtaStsAnalysis.hasMtaSts}
             <!-- No MTA-STS record -->
             <div class="text-fg-muted text-sm">
                 No MTA-STS record was found. MTA-STS (Mail Transfer Agent Strict Transport Security) enforces TLS encryption for email delivery.
@@ -193,9 +193,9 @@
         {:else}
             <div class="space-y-4">
                 <!-- Issues -->
-                {#if mtaStsAnalysis().issues.length > 0}
+                {#if mtaStsAnalysis.issues.length > 0}
                     <div class="space-y-2 mb-4">
-                        {#each mtaStsAnalysis().issues as issue}
+                        {#each mtaStsAnalysis.issues as issue}
                             <div class="flex items-start gap-2 text-sm">
                                 {#if issue.startsWith('Note:')}
                                     <CheckCircle class="w-4 h-4 text-blue-400 mt-0.5" />
@@ -210,7 +210,7 @@
                 {/if}
 
                 <!-- Parsed tags -->
-                {#each mtaStsAnalysis().records as record}
+                {#each mtaStsAnalysis.records as record}
                     <div class="space-y-2 mb-4">
                         <div class="text-sm font-medium text-fg mb-2">MTA-STS Tags</div>
                         <div class="grid gap-2">

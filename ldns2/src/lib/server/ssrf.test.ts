@@ -194,4 +194,14 @@ describe('ensurePublicHost', () => {
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.reason).toBe(OPAQUE_REASON);
   });
+
+  it.each([
+    { Status: 2 },
+    { Status: 0, TC: true },
+    { Status: 0, Answer: [{ type: 28, data: 'invalid' }] }
+  ])('rejects an incomplete or invalid address check', async (reply) => {
+    fetchSpy.mockResolvedValueOnce(Response.json({ Status: 0, Answer: [{ type: 1, data: '8.8.8.8' }] }))
+      .mockResolvedValueOnce(Response.json(reply));
+    await expect(ensurePublicHost('example.com')).resolves.toEqual({ ok: false, reason: OPAQUE_REASON });
+  });
 });

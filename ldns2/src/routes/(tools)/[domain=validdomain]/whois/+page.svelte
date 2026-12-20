@@ -1,19 +1,22 @@
 <script lang="ts">
-    import { domain } from "$lib/state.svelte";
-    import { page } from "$app/stores";
-    import SEOToolPage from "$lib/components/SEOToolPage.svelte";
-    import SEO from "$lib/components/SEO.svelte";
-    import FaqJsonLd from "$lib/components/FaqJsonLd.svelte";
-    import RefreshButton from "$lib/components/RefreshButton.svelte";
-    import ShareButton from "$lib/components/ShareButton.svelte";
-    import CopyButton from "$lib/components/CopyButton.svelte";
-    import Badge from "$lib/components/ui/badge.svelte";
-    import { WHOIS_PAGE } from "$lib/utils/seoContent";
-    import { generateRdapFaqJsonLd } from "$lib/utils/faqJsonLd";
-    import { useToolPage } from "$lib/utils/useToolPage.svelte";
+    import { registrationStatus, delegationLabel } from '@ldns/core/rdap-query';
+    import { getDomain } from "#lib/state.svelte.ts";
+    import { page } from "$app/state";
+    import SEOToolPage from "#lib/components/SEOToolPage.svelte";
+    import SEO from "#lib/components/SEO.svelte";
+    import FaqJsonLd from "#lib/components/FaqJsonLd.svelte";
+    import RefreshButton from "#lib/components/RefreshButton.svelte";
+    import ShareButton from "#lib/components/ShareButton.svelte";
+    import CopyButton from "#lib/components/CopyButton.svelte";
+    import Badge from "#lib/components/ui/badge.svelte";
+    import { WHOIS_PAGE } from "#lib/utils/seoContent.ts";
+    import { generateRdapFaqJsonLd } from "#lib/utils/faqJsonLd.ts";
+    import { useToolPage } from "#lib/utils/useToolPage.svelte.ts";
+
+    const domain = getDomain();
 
     const { handleRefresh } = useToolPage(
-        async () => { if (domain.name && domain.isValid) await domain.lookupRdap(); },
+        () => domain.lookupRdap(true),
         'rdap'
     );
 
@@ -38,8 +41,8 @@
 </script>
 
 <SEO
-    title={WHOIS_PAGE.title($page.params.domain ?? '')}
-    description={WHOIS_PAGE.description($page.params.domain ?? '')}
+    title={WHOIS_PAGE.title(page.params.domain ?? '')}
+    description={WHOIS_PAGE.description(page.params.domain ?? '')}
 />
 
 <FaqJsonLd faqData={faqJsonLd} />
@@ -62,7 +65,10 @@
     {/snippet}
 
     {#if rdapData}
-        <!-- Key Info Grid -->
+        <p class="text-sm text-fg-muted mb-4 break-all">
+            Registered domain · <strong class="text-fg">{rdapData.domainName}</strong>
+            <br />{rdapData.whoisServer ? 'WHOIS · ' + rdapData.whoisServer : 'RDAP · ' + rdapData.rdapServer}
+        </p>
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
             <div class="bg-surface-2 border border-line rounded-xl p-4">
                 <div class="text-xs text-fg-muted uppercase mb-1">Registered</div>
@@ -88,7 +94,7 @@
                 <h3 class="text-sm font-medium text-fg-muted uppercase mb-3">Domain Status</h3>
                 <div class="flex flex-wrap gap-2">
                     {#each rdapData.status as status}
-                        <Badge color={undefined} class="text-xs bg-surface-3 text-fg border border-line-strong">{status}</Badge>
+                        <Badge color={undefined} class="text-xs bg-surface-3 text-fg border border-line-strong">{status}{#if registrationStatus(status) !== status} · {registrationStatus(status)}{/if}</Badge>
                     {/each}
                 </div>
             </div>
@@ -113,20 +119,17 @@
 
         <!-- DNSSEC -->
         <div class="bg-surface-2 border border-line rounded-xl p-4">
-            <h3 class="text-sm font-medium text-fg-muted uppercase mb-2">DNSSEC</h3>
-            {#if rdapData.dnssecEnabled}
-                <Badge color="green" class="text-xs">Enabled</Badge>
-            {:else}
-                <Badge color="yellow" class="text-xs">Not Enabled</Badge>
-            {/if}
+            <h3 class="text-sm font-medium text-fg-muted uppercase mb-2">DNSSEC delegation</h3>
+            <Badge color={undefined} class="text-xs">{delegationLabel(rdapData.dnssecEnabled)}</Badge>
         </div>
 
-        <!-- Link to full RDAP page -->
-        <div class="mt-6 text-center">
-            <a href="/{domain.name}/rdap" class="text-primary-400 hover:text-primary-300 text-sm">
-                View full RDAP data &rarr;
-            </a>
-        </div>
+        {#if !rdapData.whoisServer}
+            <div class="mt-6 text-center">
+                <a href="/{domain.name}/rdap{domain.queryConfig.search}" class="text-primary-400 hover:text-primary-300 text-sm">
+                    View full RDAP data &rarr;
+                </a>
+            </div>
+        {/if}
     {:else if domain.toolState.rdap.hasData}
         <div class="bg-surface-2 border border-line rounded-xl p-6 text-center">
             <p class="text-fg-muted">No WHOIS data available for {domain.name}.</p>

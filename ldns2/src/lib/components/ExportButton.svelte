@@ -1,13 +1,15 @@
 <script lang="ts">
     import { ChevronDown, File } from "lucide-svelte";
-    import jsPDF from 'jspdf';
+    import type jsPDF from 'jspdf';
+    import type { DnsData } from '@ldns/core';
+    import { csvCell } from '@ldns/core/csv';
     
     interface Props {
-        data: any[];
+        data: Record<string, unknown>[];
         filename?: string;
         variant?: "dropdown" | "icon";
         size?: "sm" | "md" | "lg";
-        pdfData?: any; // Raw data for PDF generation
+        pdfData?: DnsData; // Raw data for PDF generation
         domain?: string; // Domain name for PDF
         pdfTitle?: string; // Title for PDF
     }
@@ -33,30 +35,22 @@
         
         const headers = Array.from(allKeys);
         const csvRows = [
-            headers.join(','), // Header row
-            ...data.map(item => 
-                headers.map(header => {
-                    const value = item[header] || '';
-                    // Escape commas and quotes in CSV
-                    return typeof value === 'string' && (value.includes(',') || value.includes('"'))
-                        ? `"${value.replace(/"/g, '""')}"`
-                        : value;
-                }).join(',')
-            )
+            headers.map(csvCell).join(','),
+            ...data.map(item => headers.map(key => csvCell(String(item[key] ?? ''))).join(','))
         ];
-        
         const csvData = csvRows.join('\n');
         downloadFile(csvData, `${filename}.csv`, 'text/csv');
         showDropdown = false;
     }
 
-    function exportToPDF() {
+    async function exportToPDF() {
         if (!pdfData || !domain || !pdfTitle) {
             console.error('PDF export requires pdfData, domain, and pdfTitle props');
             return;
         }
 
         try {
+            const { jsPDF } = await import('jspdf');
             const pdf = new jsPDF();
             const pageWidth = pdf.internal.pageSize.getWidth();
             const margin = 20;
@@ -97,7 +91,7 @@
         showDropdown = false;
     }
 
-    function generateDNSPDF(pdf: jsPDF, dnsData: any, margin: number, contentWidth: number, startY: number) {
+    function generateDNSPDF(pdf: jsPDF, dnsData: DnsData, margin: number, contentWidth: number, startY: number) {
         let yPosition = startY;
         const lineHeight = 7;
 
@@ -145,16 +139,15 @@
                     pdf.setFontSize(10);
                     pdf.setFont('helvetica', 'normal');
 
-                    records.forEach((record: any) => {
-                        if (yPosition > pdf.internal.pageSize.getHeight() - 30) {
-                            pdf.addPage();
-                            yPosition = margin;
-                        }
-
-                        const text = `${record.data} (TTL: ${record.TTL || record.ttl || 'N/A'})`;
+                    records.forEach(record => {
+                        const text = `${record.owner ?? domain}  ${record.data} (TTL ${record.ttl}s)`;
                         const lines = pdf.splitTextToSize(text, contentWidth - 10);
                         
                         lines.forEach((line: string) => {
+                            if (yPosition > pdf.internal.pageSize.getHeight() - 20) {
+                                pdf.addPage();
+                                yPosition = margin;
+                            }
                             pdf.text(line, margin + 5, yPosition);
                             yPosition += lineHeight;
                         });

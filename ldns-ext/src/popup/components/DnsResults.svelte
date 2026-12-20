@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
   import { extensionState } from '$lib/state/extension-state.svelte';
   import LoadingState from './LoadingState.svelte';
   import ErrorState from './ErrorState.svelte';
@@ -8,9 +7,8 @@
   import EmptyState from './EmptyState.svelte';
   import RefreshButton from './RefreshButton.svelte';
   import QuickActions from './QuickActions.svelte';
-  import { lookupPtrBatch } from '@ldns/core/ptr';
   import { RECORD_TYPE_ORDER } from '@ldns/core/constants';
-  import { ShieldAlert } from 'lucide-svelte';
+  import { caaPolicy as parseCaa, describeIssuers } from '@ldns/core/caa-check';
   import { cn } from '$lib/utils/cn';
 
   const filters = [
@@ -23,7 +21,7 @@
   ];
 
   let activeFilter = $state('all');
-  let ptrResults = $state<Record<string, string>>({});
+  const ptrResults = $derived(extensionState.ptrState.data ?? {});
 
   const filterMap: Record<string, string[]> = {
     all: [],
@@ -58,28 +56,14 @@
     return result;
   }
 
-  // Trigger parallel PTR lookups when DNS data changes (covers IPv4 and IPv6)
-  $effect(() => {
-    const data = extensionState.dnsState.data;
-    const a = data?.A?.map((r) => r.data) ?? [];
-    const aaaa = data?.AAAA?.map((r) => r.data) ?? [];
-    const ips = [...a, ...aaaa];
-    if (ips.length === 0) return;
-    // Guard against a stale batch landing after the domain changed. A slow
-    // PTR response for the previous domain must not replace the current map.
-    const forDomain = extensionState.domain;
-    untrack(() => {
-      const pending: Record<string, string> = {};
-      ips.forEach((ip) => (pending[ip] = '...'));
-      ptrResults = pending;
-      lookupPtrBatch(ips).then((batch) => {
-        if (extensionState.domain === forDomain) ptrResults = batch;
-      });
-    });
-  });
-
   const filteredRecords = $derived(getFilteredRecords());
-  const hasRecords = $derived(filteredRecords.length > 0);
+  const changes = $derived(extensionState.dnsChanges);
+  const issues = $derived(Object.entries(extensionState.dnsIssues));
+  const hasChanges = $derived(changes && (changes.added.length || changes.removed.length));
+  const caaPolicy = $derived(extensionState.caaPolicy);
+  const visibleIssues = $derived(issues.filter(([type]) => activeFilter === 'all' || filterMap[activeFilter].includes(type)));
+  const failures = $derived(visibleIssues.filter(([, issue]) => issue.status === 'unavailable'));
+  const missing = $derived(visibleIssues.find(([, issue]) => issue.status === 'nxdomain')?.[1]);
 
   function getFilterRecordTypes(): string[] | null {
     if (activeFilter === 'all') return null;
@@ -88,28 +72,26 @@
 
   function togglePropagation() {
     extensionState.propagationMode = !extensionState.propagationMode;
-    if (
-      extensionState.propagationMode &&
-      !extensionState.propagationState.hasData &&
-      !extensionState.propagationState.loading
-    ) {
-      extensionState.queryPropagation();
-    }
+    if (extensionState.propagationMode) void extensionState.loadTab('propagation');
   }
 
   const compareFilterTypes = $derived(getFilterRecordTypes());
   const asnResults = $derived(extensionState.asnState.data ?? {});
   const caaCheck = $derived(extensionState.caaCheckState.data);
+  const exact = $derived(extensionState.dnsState.data?.CAA);
+  const policy = $derived(exact?.length
+    ? parseCaa(exact[0].owner ?? extensionState.domain, exact.map(r => r.data))
+    : caaPolicy.data);
 </script>
 
 <div class="space-y-2.5">
   {#if extensionState.dnsState.loading}
     <LoadingState message="Looking up DNS records…" />
-  {:else if extensionState.dnsState.error}
+  {:else if extensionState.dnsState.error && !extensionState.dnsState.hasData}
     <ErrorState
       message={extensionState.dnsState.error}
       service="the DNS resolver"
-      onRetry={() => extensionState.queryDns(true)}
+      onRetry={() => extensionState.loadTab('dns', true)}
     />
   {:else if extensionState.dnsState.hasData}
     <!-- Propagation toggle + Filter chips -->
@@ -154,32 +136,74 @@
         </button>
       {/each}
       <div class="ml-auto">
-        <RefreshButton onClick={() => extensionState.queryDns(true)} loading={extensionState.dnsState.loading} />
+        <RefreshButton
+          onClick={() => extensionState.loadTab(extensionState.propagationMode ? 'propagation' : 'dns', true)}
+          loading={extensionState.propagationMode ? extensionState.propagationState.loading : extensionState.dnsState.loading}
+        />
       </div>
     </div>
 
-    {#if caaCheck && (caaCheck.verdict === 'not-covered' || caaCheck.verdict === 'forbids-all')}
-      <div class="rounded-xl p-3 border bg-warn-500/10 border-warn-500/30">
-        <div class="flex items-center gap-1.5 mb-1">
-          <ShieldAlert class="w-3.5 h-3.5 text-warn-400" />
-          <h3 class="section-title !text-warn-400">CAA mismatch</h3>
-        </div>
-        <p class="text-[10px] text-fg-muted leading-relaxed">{caaCheck.explanation}</p>
-      </div>
-    {/if}
-
     {#if extensionState.propagationMode}
       <PropagationResults filterTypes={compareFilterTypes} />
-    {:else if hasRecords}
-      {#each filteredRecords as { type, records }}
-        <RecordCard {type} {records} {ptrResults} {asnResults} />
-      {/each}
     {:else}
-      <div class="text-center py-6 text-fg-subtle">
-        <p class="text-xs">
-          No {activeFilter === 'all' ? '' : activeFilter.toUpperCase() + ' '}records found.
-        </p>
+      {#if extensionState.dnsState.error}
+        <p role="alert" class="text-xs text-warn-400">Refresh failed. Showing the previous answer. {extensionState.dnsState.error}</p>
+      {/if}
+      <div class="text-[10px] text-fg-subtle flex items-center justify-between">
+        <span>Checked {new Date(extensionState.dnsCheckedAt).toLocaleTimeString()}</span>
+        {#if (activeFilter === 'all' || activeFilter === 'other') && !extensionState.dnsIssues.CAA && !extensionState.dnsState.data?.CAA?.length && !caaPolicy.data}
+          <button class="text-primary-400" disabled={caaPolicy.loading} onclick={() => extensionState.checkParentCaa()}>
+            {caaPolicy.loading ? 'Checking CAA…' : 'Check parent CAA'}
+          </button>
+        {/if}
       </div>
+      {#if caaPolicy.error}
+        <p class="text-xs text-warn-400">Parent CAA unavailable. {caaPolicy.error}</p>
+      {:else if policy && (activeFilter === 'all' || activeFilter === 'other')}
+        <div class="card p-2 text-xs break-all">
+          {#if policy.owner}
+            <p>{exact?.length ? 'CAA from' : 'CAA inherited from'} {policy.owner}</p>
+            {#if policy.warning}
+              <p class="text-warn-400">{policy.warning}</p>
+            {:else}
+              <p class="text-fg-muted">Standard · {describeIssuers(policy.issue)}</p>
+              <p class="text-fg-muted">Wildcard · {describeIssuers(policy.issuewild)}</p>
+              {#if caaCheck?.rawIssuer && policy.issue.length}
+                <p class={caaCheck.verdict === 'not-covered' ? 'text-warn-400' : 'text-fg-muted'}>
+                  Logged issuer compared with standard issuance rules. {caaCheck.explanation}
+                </p>
+              {/if}
+            {/if}
+          {:else}
+            <p>No inherited CAA records found.</p>
+          {/if}
+        </div>
+      {/if}
+      {#if missing}<p class="text-xs text-fg-muted">{missing.message}</p>{/if}
+      {#each failures as [type, issue]}
+        <p class="text-xs text-warn-400 break-words">{type} unavailable. {issue.message}</p>
+      {/each}
+      {#if changes && hasChanges}
+        <div class="text-xs rounded-lg border border-line p-2 space-y-1" role="status">
+          <p class="font-medium">Since last lookup · {changes.added.length} added · {changes.removed.length} removed</p>
+          {#each changes.added as row}
+            <p class="text-ok-400 break-all font-mono">+ {row.type} {row.owner && row.owner !== extensionState.domain ? row.owner : ''} {row.data}</p>
+          {/each}
+          {#each changes.removed as row}
+            <p class="text-bad-400 break-all font-mono">− {row.type} {row.owner && row.owner !== extensionState.domain ? row.owner : ''} {row.data}</p>
+          {/each}
+        </div>
+        {#if filteredRecords.length}
+          <details><summary class="text-xs text-fg-muted cursor-pointer mb-2">Show current records</summary>{@render cards()}</details>
+        {/if}
+      {:else}
+        {#if changes && !issues.length}<p class="text-xs text-fg-muted" role="status">No changes since last lookup.</p>{/if}
+        {#if filteredRecords.length}
+          {@render cards()}
+        {:else if !visibleIssues.length}
+          <p class="text-xs text-center py-6 text-fg-subtle">No matching records found.</p>
+        {/if}
+      {/if}
     {/if}
   {:else}
     <EmptyState title="DNS records" hint="Enter a domain to look up records." />
@@ -189,3 +213,11 @@
     <QuickActions tab="dns" />
   {/if}
 </div>
+
+{#snippet cards()}
+  <div class="space-y-2">
+    {#each filteredRecords as { type, records }}
+      <RecordCard {type} {records} {ptrResults} ptrLoading={extensionState.ptrState.loading} {asnResults} domain={extensionState.domain} />
+    {/each}
+  </div>
+{/snippet}

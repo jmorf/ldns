@@ -1,6 +1,7 @@
 <script lang="ts">
     import { Search } from "lucide-svelte";
-    import psl from "psl";
+    import { goto } from "$app/navigation";
+    import { extractDomainFromUrl, isValidDomain } from "@ldns/core/domain-parser";
 
     interface Props {
         targetPath?: string;
@@ -10,36 +11,19 @@
 
     let domain = $state("");
 
-    const cleanedDomain = $derived(cleanDomain(domain));
-    const isValidDomain = $derived(cleanedDomain ? validDomain(cleanedDomain) : false);
+    const hostname = $derived(extractDomainFromUrl(domain.trim()));
+    const valid = $derived(isValidDomain(hostname));
 
     function handleSubmit(e: SubmitEvent) {
         e.preventDefault();
-        let clean_domain = cleanDomain(domain);
-        let valid_domain = validDomain(clean_domain);
-        if (valid_domain) {
-            window.location.href = `/${clean_domain}${targetPath}`;
-        }
-    }
-
-    function cleanDomain(d: string): string {
-        if (!d) return "";
-        d = d.trim();
-        d = d.replace(/^(?:https?:\/\/|ftp:\/\/)/i, "");
-        d = d.split(/[/?#:]/)[0];
-        return d.toLowerCase();
-    }
-
-    function validDomain(d: string): boolean {
-        if (!d || d.length < 3) return false;
-        return psl.isValid(d);
+        if (valid) void goto(`/${hostname}${targetPath}`);
     }
 </script>
 
 <div class="w-full max-w-xl mx-auto">
     <form
         class={`flex rounded-lg focus-within:ring-2 ${
-            isValidDomain
+            valid
                 ? "ring-2 ring-ok-500 focus-within:ring-ok-500"
                 : "ring-0 focus-within:ring-primary-500"
         }`}
@@ -52,14 +36,14 @@
             title="Enter a domain name to query"
             required
             class={`flex-1 py-4 px-6 text-lg rounded-s-lg bg-surface-2 border border-line-strong text-fg placeholder-fg-subtle focus:outline-none focus:ring-0 ${
-                isValidDomain
+                valid
                     ? "border-ok-500/30 focus:border-ok-500/30"
                     : "focus:border-line-strong"
             }`}
         />
         <button
             class={`rounded-e-lg py-4 px-6 bg-primary-600 hover:bg-primary-700 text-fg transition-colors border-l-0 ${
-                isValidDomain ? "border-ok-500/30" : ""
+                valid ? "border-ok-500/30" : ""
             }`}
             type="submit"
         >

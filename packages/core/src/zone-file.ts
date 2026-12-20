@@ -1,88 +1,84 @@
 import type { DnsData } from './types';
+import { toAsciiDomain } from './domain-parser';
 
-/**
- * Render looked-up DNS records as a BIND-style zone file.
- *
- * This is a best-effort export of what public resolvers returned, not a
- * registry transfer: RRSIG/NSEC and friends are whatever the resolver
- * included, and the SOA serial is stamped from the export date.
- *
- * Record data arrives in DoH presentation format (e.g. MX "10 mail.x.com."),
- * which is already the zone-file form, so most types pass through as-is.
- * TXT is the exception: chunked strings were joined and unquoted at parse
- * time, so it is re-quoted (and inner quotes escaped) here.
- */
-
-/** Types with a natural section order; anything else follows alphabetically */
-const SECTION_ORDER = ['NS', 'A', 'AAAA', 'CNAME', 'MX', 'TXT', 'SRV', 'CAA'];
-
-const SECTION_LABELS: Record<string, string> = {
-  NS: 'Name Servers',
-  A: 'A Records',
-  AAAA: 'AAAA Records',
-  CNAME: 'CNAME Records',
-  MX: 'MX Records',
-  TXT: 'TXT Records',
-  SRV: 'SRV Records',
-  CAA: 'CAA Records'
+const SECTION_ORDER = ['SOA', 'NS', 'A', 'AAAA', 'CNAME', 'MX', 'TXT', 'SRV', 'CAA'];
+const LABELS: Record<string, string> = { NS: 'Name Servers' };
+const NAME_FIELDS: Record<string, number[]> = {
+  NS: [0], PTR: [0], CNAME: [0], MX: [1], SRV: [3], SOA: [0, 1], HTTPS: [1], SVCB: [1]
 };
 
-function quoteTxt(data: string): string {
-  // Already a quoted string (or series of them): trust the source form.
-  if (data.startsWith('"')) return data;
-  return `"${data.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+function absolute(name: string) {
+  return name.endsWith('.') ? name : name + '.';
 }
 
+// An individual DNS character string is limited to 255 octets.
+function quoteTxt(data: string): string {
+  const chunks: string[] = [];
+  let chunk = '';
+  let bytes = 0;
+  for (const char of data) {
+    const code = char.codePointAt(0)!;
+    const size = code < 128 ? 1 : code < 2048 ? 2 : code < 65536 ? 3 : 4;
+    if (bytes + size > 255) {
+      chunks.push(chunk);
+      chunk = '';
+      bytes = 0;
+    }
+    if (code < 32 || code === 127) chunk += '\\' + String(code).padStart(3, '0');
+    else chunk += char === '"' || char === '\\' ? '\\' + char : char;
+    bytes += size;
+  }
+  chunks.push(chunk);
+  return chunks.map(s => '"' + s + '"').join(' ');
+}
+
+function formatRecord(type: string, data: string): string | null {
+  if (type === 'TXT') return quoteTxt(data);
+  if (!data || /[\r\n\0]/.test(data)) return null;
+  if (data.startsWith('\\#')) return data;
+  // Resolver output may omit the final dot. Relative targets would inherit $ORIGIN.
+  const fields = data.trim().split(/\s+/);
+  if (!NAME_FIELDS[type]) return data;
+  for (const i of NAME_FIELDS[type]) {
+    if (!fields[i] || !/^[\w.-]+$/.test(fields[i])) return null;
+    fields[i] = absolute(fields[i]);
+  }
+  if (type === 'SOA' && (fields.length !== 7 || !fields.slice(2).every(f => /^\d+$/.test(f)))) return null;
+  return fields.join(' ');
+}
+
+/** Public resolver answers are a snapshot. Omit external and ambiguous owners. */
 export function generateZoneFile(domain: string, records: DnsData, now: Date = new Date()): string {
-  const lines: string[] = [
-    `; Zone file for ${domain}`,
+  const origin = absolute(toAsciiDomain(domain).toLowerCase());
+  if (!/^[\w.-]+\.$/.test(origin)) throw new Error('Invalid DNS name');
+  const lines = [
+    `; Public DNS snapshot for ${origin}`,
     `; Generated on ${now.toISOString()}`,
-    '',
-    `$ORIGIN ${domain}.`,
-    '$TTL 3600',
-    ''
+    '; Only observed records with local owners are included.',
+    '', '$ORIGIN ' + origin, '$TTL 3600', ''
   ];
-
-  // SOA first, expanded into the conventional multi-line form
-  const soa = records.SOA?.[0];
-  if (soa) {
-    const parts = soa.data.split(/\s+/);
-    if (parts.length >= 7) {
-      const serial = `${now.toISOString().slice(0, 10).replace(/-/g, '')}01`;
-      lines.push(
-        `@ IN SOA ${parts[0]} ${parts[1]} (`,
-        `    ${serial}     ; Serial`,
-        `    ${parts[3]}        ; Refresh`,
-        `    ${parts[4]}        ; Retry`,
-        `    ${parts[5]}        ; Expire`,
-        `    ${parts[6]}        ; Minimum TTL`,
-        ')',
-        ''
-      );
-    } else {
-      lines.push(`@ ${soa.ttl || 3600} IN SOA ${soa.data}`, '');
+  const types = [...SECTION_ORDER, ...Object.keys(records).filter(t => !SECTION_ORDER.includes(t)).sort()];
+  let skipped = 0;
+  for (const type of types) {
+    const section: string[] = [];
+    for (const record of records[type] ?? []) {
+      const owner = record.owner ? absolute(record.owner.toLowerCase()) : origin;
+      const unknownOwner = !record.owner && records.CNAME?.length && type !== 'CNAME';
+      const data = formatRecord(type, record.data);
+      if (unknownOwner || !data || !/^[A-Z0-9]+$/.test(type) || !/^[\w.*-]+$/.test(owner) ||
+          (owner !== origin && !owner.endsWith('.' + origin))) {
+        skipped++;
+        continue;
+      }
+      const ttl = record.ttl ?? 3600;
+      if (!Number.isInteger(ttl) || ttl < 0 || ttl > 2147483647) {
+        skipped++;
+        continue;
+      }
+      section.push(`${owner === origin ? '@' : owner} ${ttl} IN ${type} ${data}`);
     }
+    if (section.length) lines.push('; ' + (LABELS[type] ?? type + ' Records'), ...section, '');
   }
-
-  const remaining = Object.keys(records)
-    .filter((type) => type !== 'SOA' && records[type]?.length > 0)
-    .sort((a, b) => {
-      const ai = SECTION_ORDER.indexOf(a);
-      const bi = SECTION_ORDER.indexOf(b);
-      if (ai !== -1 && bi !== -1) return ai - bi;
-      if (ai !== -1) return -1;
-      if (bi !== -1) return 1;
-      return a.localeCompare(b);
-    });
-
-  for (const type of remaining) {
-    lines.push(`; ${SECTION_LABELS[type] ?? `${type} Records`}`);
-    for (const record of records[type]) {
-      const data = type === 'TXT' ? quoteTxt(record.data) : record.data;
-      lines.push(`@ ${record.ttl || 3600} IN ${type} ${data}`);
-    }
-    lines.push('');
-  }
-
+  if (skipped) lines.push(`; Omitted ${skipped} external or ambiguous record(s).`, '');
   return lines.join('\n');
 }

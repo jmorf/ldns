@@ -1,40 +1,16 @@
-/**
- * Real DNSSEC validation status, not just "is the zone signed".
- *
- * Showing DS records tells you a zone *claims* to be signed. It does not tell
- * you whether the chain actually validates, and a broken chain is far worse
- * than no DNSSEC at all: validating resolvers return SERVFAIL, so the domain
- * goes dark for a large share of the internet while still resolving fine for
- * whoever set it up (their resolver may not validate). It's a genuinely hard
- * outage to diagnose without this check.
- *
- * How we detect it, using only DoH JSON:
- *
- *   - `AD` (Authenticated Data) is set by the resolver when it validated the
- *     answer against the DNSSEC chain.
- *   - `CD=1` (Checking Disabled) tells the resolver to skip validation.
- *
- * So query twice and compare:
- *
- *   | CD=0 (validating) | CD=1 (unvalidated) | Meaning              |
- *   |-------------------|--------------------|----------------------|
- *   | NOERROR + AD      | NOERROR            | signed and valid     |
- *   | NOERROR, no AD    | NOERROR            | unsigned (no DNSSEC) |
- *   | SERVFAIL          | NOERROR            | BOGUS, broken chain |
- *   | SERVFAIL          | SERVFAIL           | genuine server error |
- */
-
 import type { DnsEndpoint } from './types';
 import { DNS_ENDPOINTS } from './constants';
-import { fetchWithTimeout } from './fetch-utils';
+import { fetchJson } from './fetch-utils';
 import { toAsciiDomain } from './domain-parser';
 
 const DNSSEC_TIMEOUT_MS = 10_000;
 
-export type DnssecStatus = 'secure' | 'insecure' | 'bogus' | 'error';
+export type DnssecStatus = 'secure' | 'insecure' | 'bogus' | 'nxdomain' | 'error';
 
 export interface DnssecCheck {
   status: DnssecStatus;
+  resolver: string;
+  domain: string;
   /** The resolver validated this answer (AD flag). */
   authenticatedData: boolean;
   /** Validating query's RCODE, 0 = NOERROR, 2 = SERVFAIL. */
@@ -47,6 +23,7 @@ export interface DnssecCheck {
 interface DohJson {
   Status?: number;
   AD?: boolean;
+  TC?: boolean;
 }
 
 async function queryFlags(
@@ -63,89 +40,54 @@ async function queryFlags(
   url.searchParams.set('do', '1');
   if (cd) url.searchParams.set('cd', '1');
 
-  const res = await fetchWithTimeout(
+  const { response: res, data } = await fetchJson<DohJson>(
     url.toString(),
-    { headers: { Accept: 'application/dns-json' }, signal },
+    { headers: { Accept: 'application/dns-json' }, signal, cache: 'no-store' },
     DNSSEC_TIMEOUT_MS
   );
-  if (!res.ok) throw new Error(`DNSSEC probe failed (${res.status})`);
-  return (await res.json()) as DohJson;
+  if (!res.ok || !data) throw new Error(`DNSSEC probe failed (${res.status})`);
+  return data;
 }
 
-/**
- * Determine whether a domain's DNSSEC chain actually validates.
- *
- * Note: DNS.SB's JSON endpoint does not reliably honour `cd`, so this always
- * probes Cloudflare or Google. The validation verdict is a property of the
- * zone, not of the user's chosen resolver.
- */
+/** Only repeat a failed validation, to distinguish it from a general resolver failure. */
 export async function checkDnssec(
   domain: string,
   endpoint: DnsEndpoint = 'cloudflare',
   signal?: AbortSignal
 ): Promise<DnssecCheck> {
-  const resolver = endpoint === 'google' ? 'google' : 'cloudflare';
-  const endpointUrl = DNS_ENDPOINTS[resolver].url;
+  // DNS.SB does not reliably support checking disabled on JSON queries.
+  const { name: resolver, url } = DNS_ENDPOINTS[endpoint === 'google' ? 'google' : 'cloudflare'];
   const name = toAsciiDomain(domain);
+  let validatedStatus = -1;
+  let uncheckedStatus = -1;
+  const result = (status: DnssecStatus, explanation: string, authenticatedData = false): DnssecCheck =>
+    ({ domain: name, resolver, status, authenticatedData, validatedStatus, uncheckedStatus, explanation });
 
   try {
-    const [validated, unchecked] = await Promise.all([
-      queryFlags(endpointUrl, name, false, signal),
-      queryFlags(endpointUrl, name, true, signal)
-    ]);
-
-    const validatedStatus = validated.Status ?? -1;
-    const uncheckedStatus = unchecked.Status ?? -1;
-    const ad = validated.AD === true;
-
-    // SERVFAIL only when validating, but fine with validation off. The
-    // signature chain is broken. This is the finding that matters.
-    if (validatedStatus === 2 && uncheckedStatus === 0) {
-      return {
-        status: 'bogus',
-        authenticatedData: false,
-        validatedStatus,
-        uncheckedStatus,
-        explanation:
-          'DNSSEC is broken. Validating resolvers reject this domain (SERVFAIL) while non-validating ones resolve it. So the site is unreachable for a large share of users. Usually a key rollover gone wrong or a DS record that no longer matches the zone.'
-      };
+    const answer = await queryFlags(url, name, false, signal);
+    validatedStatus = answer.Status ?? -1;
+    if (answer.TC) return result('error', 'The resolver returned a truncated response.');
+    const ad = answer.AD === true;
+    if (validatedStatus === 3) {
+      return result('nxdomain', ad
+        ? 'The resolver authenticated a negative answer (NXDOMAIN).'
+        : 'The resolver reported a missing name (NXDOMAIN).', ad);
     }
-
-    if (ad) {
-      return {
-        status: 'secure',
-        authenticatedData: true,
-        validatedStatus,
-        uncheckedStatus,
-        explanation: 'DNSSEC is enabled and the chain of trust validates.'
-      };
-    }
-
     if (validatedStatus === 0) {
-      return {
-        status: 'insecure',
-        authenticatedData: false,
-        validatedStatus,
-        uncheckedStatus,
-        explanation:
-          'No DNSSEC. Responses resolve normally but are not signed, so they cannot be verified as authentic.'
-      };
+      return ad
+        ? result('secure', 'The resolver verified the DNSSEC chain for this answer.', true)
+        : result('insecure', 'The resolver did not authenticate this answer.');
     }
-
-    return {
-      status: 'error',
-      authenticatedData: false,
-      validatedStatus,
-      uncheckedStatus,
-      explanation: 'Could not determine DNSSEC status. The domain did not resolve.'
-    };
+    if (validatedStatus === 2) {
+      const unchecked = await queryFlags(url, name, true, signal);
+      uncheckedStatus = unchecked.Status ?? -1;
+      if (!unchecked.TC && uncheckedStatus === 0) {
+        return result('bogus', 'The resolver returned SERVFAIL with validation enabled and answered with validation disabled.');
+      }
+    }
+    return result('error', 'The resolver could not determine DNSSEC status.');
   } catch {
-    return {
-      status: 'error',
-      authenticatedData: false,
-      validatedStatus: -1,
-      uncheckedStatus: -1,
-      explanation: 'DNSSEC check failed to complete.'
-    };
+    signal?.throwIfAborted();
+    return result('error', 'DNSSEC check failed to complete.');
   }
 }

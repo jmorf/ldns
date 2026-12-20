@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { GET as headersGet } from './security/headers/+server';
 import { GET as hstsGet } from './security/hsts-preload/+server';
 import { GET as probesGet } from './security/probes/+server';
-import { gcRateLimits } from '$lib/server/ratelimit';
+import { gcRateLimits } from '#lib/server/ratelimit.ts';
 
 const fetchSpy = vi.fn();
 globalThis.fetch = fetchSpy as unknown as typeof fetch;
@@ -15,7 +15,7 @@ function ev(path: string, params: Record<string, string>, ip = '203.0.113.10') {
   for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
   return {
     url: u,
-    request: { headers: new Headers({ origin: 'https://ldns.com' }) } as Request,
+    request: new Request(u, { headers: { origin: 'https://ldns.com' } }),
     getClientAddress: () => ip,
     platform: undefined
   } as unknown as Parameters<typeof headersGet>[0];
@@ -79,6 +79,7 @@ describe('/api/security/hsts-preload', () => {
     const body: any = await res.json();
     expect(body.ok).toBe(true);
     expect(body.status).toBeNull();
+    expect(res.headers.get('Cache-Control')).toBe('no-store');
   });
 
   it('rejects bad domain input', async () => {

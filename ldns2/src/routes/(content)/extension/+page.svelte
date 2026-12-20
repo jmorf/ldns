@@ -1,8 +1,8 @@
 <script lang="ts">
   import { Globe, Shield, Mail, Server, Moon, History, Search, Zap } from 'lucide-svelte';
-  import { SiGooglechrome, SiFirefoxbrowser } from '@icons-pack/svelte-simple-icons';
-  import SEO from '$lib/components/SEO.svelte';
-  import Eyebrow from '$lib/components/Eyebrow.svelte';
+  import BrandIcon from '#lib/components/BrandIcon.svelte';
+  import SEO from '#lib/components/SEO.svelte';
+  import Eyebrow from '#lib/components/Eyebrow.svelte';
 
   const CHROME_STORE_URL =
     'https://chromewebstore.google.com/detail/ldns-dns-domain-tools/ehgkpjkmaichihneengcigkaoejmcofn';
@@ -16,14 +16,14 @@
   }
 
   const features: Feature[] = [
-    { n: '01', name: 'DNS Records', blurb: 'A, AAAA, MX, TXT, NS, SOA, CAA, DNSKEY: looked up over DoH on the tab you\'re viewing.', icon: Globe },
-    { n: '02', name: 'WHOIS / RDAP', blurb: 'Registration, registrar, expiry, DNSSEC. WHOIS fallback for ccTLDs that don\'t speak RDAP.', icon: Search },
-    { n: '03', name: 'Email security', blurb: 'SPF, DMARC, DKIM, BIMI, MTA-STS: with provider detection and policy explanations.', icon: Mail },
+    { n: '01', name: 'DNS Records', blurb: 'Look up seven record types and follow aliases. Refresh to see what changed.', icon: Globe },
+    { n: '02', name: 'WHOIS / RDAP', blurb: 'Check registration, expiry, locks and DNSSEC using registry and resolver data.', icon: Search },
+    { n: '03', name: 'Email security', blurb: 'Review SPF, DMARC, DKIM, BIMI, MTA-STS and TLS reporting policies.', icon: Mail },
     { n: '04', name: 'Server response', blurb: 'HTTP headers, redirect chain, response time. Same data as the website.', icon: Server },
     { n: '05', name: 'Multi-provider DoH', blurb: 'Cloudflare, Google, or DNS.SB. Switch resolvers per-query, see per-provider latency.', icon: Zap },
     { n: '06', name: 'Light & dark', blurb: 'Follows your system theme by default, or pin one explicitly.', icon: Moon },
     { n: '07', name: 'Recent searches', blurb: 'Quick access to your last 10 lookups. Stored locally, never synced.', icon: History },
-    { n: '08', name: 'Privacy first', blurb: 'No accounts, no analytics, no telemetry. Lookups go directly to public DNS services.', icon: Shield }
+    { n: '08', name: 'Privacy first', blurb: 'No accounts, no analytics, no telemetry. Your browser contacts lookup providers directly.', icon: Shield }
   ];
 </script>
 
@@ -53,7 +53,7 @@
             rel="noopener noreferrer"
             class="inline-flex items-center gap-2 px-5 py-2.5 bg-primary-500 hover:bg-primary-600 text-white text-sm font-medium rounded-lg transition-colors"
           >
-            <SiGooglechrome size={18} />
+            <BrandIcon name="chrome" size={18} />
             Add to Chrome
           </a>
           <a
@@ -62,7 +62,7 @@
             rel="noopener noreferrer"
             class="inline-flex items-center gap-2 px-5 py-2.5 bg-surface-2 border border-line text-fg hover:border-primary-500/40 text-sm font-medium rounded-lg transition-colors"
           >
-            <SiFirefoxbrowser size={18} />
+            <BrandIcon name="firefox" size={18} />
             Add to Firefox
           </a>
         </div>
@@ -95,7 +95,7 @@
     </h2>
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
       {#each features as f}
-        {@const Icon = f.icon}
+        {const Icon = $derived(f.icon)}
         <div class="bg-surface-2 border border-line rounded-xl p-5 hover:border-primary-500/30 transition-colors">
           <div class="flex items-baseline gap-2 mb-3">
             <span class="font-mono text-primary-500 tnum text-xs">{f.n}</span>
@@ -144,9 +144,8 @@
         <Eyebrow text="privacy" />
         <h2 class="text-2xl sm:text-3xl font-semibold tracking-tight text-fg">No accounts. No telemetry. No tracking.</h2>
         <p class="mt-3 text-fg-muted leading-relaxed max-w-2xl">
-          DNS lookups go directly to public DoH resolvers. Recent searches are
-          stored on your device. The extension code is open and reviewed by both
-          stores' security teams.
+          Opening LDNS sends the active hostname directly to lookup providers. The optional side panel
+          can follow the active tab as you browse. Recent searches stay on this device.
         </p>
         <a href="/extension/privacy" class="inline-block mt-5 text-sm text-primary-400 hover:underline">
           Read the full privacy policy →
@@ -154,7 +153,7 @@
       </div>
       <div class="bg-surface-2 border border-line rounded-xl p-5 lg:w-[280px]">
         <ul class="space-y-2 text-sm text-fg-muted">
-          <li class="flex items-center gap-2"><span class="text-ok-400">✓</span> No data collection</li>
+          <li class="flex items-center gap-2"><span class="text-ok-400">✓</span> No lookup backend</li>
           <li class="flex items-center gap-2"><span class="text-ok-400">✓</span> No analytics or telemetry</li>
           <li class="flex items-center gap-2"><span class="text-ok-400">✓</span> Lookups straight to public DNS</li>
           <li class="flex items-center gap-2"><span class="text-ok-400">✓</span> Recent searches stay local</li>
@@ -180,7 +179,7 @@
         rel="noopener noreferrer"
         class="inline-flex items-center gap-2 px-5 py-2.5 bg-primary-500 hover:bg-primary-600 text-white text-sm font-medium rounded-lg transition-colors"
       >
-        <SiGooglechrome size={18} />
+        <BrandIcon name="chrome" size={18} />
         Chrome Web Store
       </a>
       <a
@@ -189,7 +188,7 @@
         rel="noopener noreferrer"
         class="inline-flex items-center gap-2 px-5 py-2.5 bg-surface-2 border border-line text-fg hover:border-primary-500/40 text-sm font-medium rounded-lg transition-colors"
       >
-        <SiFirefoxbrowser size={18} />
+        <BrandIcon name="firefox" size={18} />
         Firefox Add-ons
       </a>
     </div>

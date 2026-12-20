@@ -1,7 +1,7 @@
 <script lang="ts">
-    import { generateRelatedDomains, type RelatedDomain } from '$lib/utils/relatedDomains';
-    import Badge from '$lib/components/ui/badge.svelte';
-    import type { BadgeVariant } from '$lib/components/ui/badge.svelte';
+    import { generateRelatedDomains, type RelatedDomain } from '#lib/utils/relatedDomains.ts';
+    import Badge from '#lib/components/ui/badge.svelte';
+    import type { BadgeVariant } from '#lib/components/ui/badge.svelte';
     import { ExternalLink, Link } from 'lucide-svelte';
 
     interface Props {
@@ -50,7 +50,7 @@
             {#each generatedDomains as related (related.domain)}
                 <a
                     href="/{related.domain}"
-                    data-sveltekit-preload-data="off"
+                    data-sveltekit-preload-data="false"
                     class="group relative flex flex-col bg-surface-2 border border-line rounded-lg p-3 hover:bg-surface-3 hover:border-line-strong transition-all duration-200 will-change-[background-color,border-color]"
                     title={related.description}
                     style="transform: translateZ(0)"

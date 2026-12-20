@@ -9,7 +9,7 @@
  * querying it straight from a browser is exactly how it is meant to be used.
  */
 
-import { fetchWithTimeout } from './fetch-utils';
+import { fetchJson } from './fetch-utils';
 import { UpstreamError } from './upstream-errors';
 
 export const IANA_RDAP_BOOTSTRAP_URL = 'https://data.iana.org/rdap/dns.json';
@@ -32,8 +32,8 @@ export function clearRdapBootstrapCache(): void {
 }
 
 function pickServiceUrl(urls: string[]): string | null {
-  // Prefer https; the spec allows http entries but no registry needs them.
-  const url = urls.find((u) => u.startsWith('https://')) ?? urls[0];
+  // Keep registration lookups on HTTPS.
+  const url = urls.find((u) => u.startsWith('https://'));
   if (!url) return null;
   return url.endsWith('/') ? url : `${url}/`;
 }
@@ -41,7 +41,7 @@ function pickServiceUrl(urls: string[]): string | null {
 async function loadBootstrap(signal?: AbortSignal): Promise<Map<string, string>> {
   if (cache && Date.now() - cache.at < CACHE_TTL_MS) return cache.byTld;
 
-  const res = await fetchWithTimeout(
+  const { response: res, data: file } = await fetchJson<BootstrapFile>(
     IANA_RDAP_BOOTSTRAP_URL,
     { headers: { Accept: 'application/json' }, signal },
     BOOTSTRAP_TIMEOUT_MS
@@ -53,7 +53,6 @@ async function loadBootstrap(signal?: AbortSignal): Promise<Map<string, string>>
     });
   }
 
-  const file = (await res.json()) as BootstrapFile;
   if (!Array.isArray(file?.services)) {
     throw new UpstreamError('IANA RDAP bootstrap returned a malformed file', {
       service: 'the IANA RDAP directory'

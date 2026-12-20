@@ -3,7 +3,7 @@
   import LoadingState from './LoadingState.svelte';
   import ErrorState from './ErrorState.svelte';
   import { DNS_ENDPOINTS, RECORD_TYPE_ORDER } from '@ldns/core/constants';
-  import { ALL_ENDPOINTS } from '@ldns/core/dns-propagation';
+  import { ALL_ENDPOINTS, compareDns } from '@ldns/core/dns-propagation';
   import { cn } from '$lib/utils/cn';
 
   interface Props {
@@ -26,7 +26,7 @@
       const providerData = data[endpoint];
       if (providerData) {
         for (const [type, records] of Object.entries(providerData)) {
-          if (records && records.length > 0) types.add(type);
+          if (records?.length || extensionState.propagationState.data?.issues[endpoint]?.[type]) types.add(type);
         }
       }
     }
@@ -41,25 +41,9 @@
     });
   }
 
-  function hasDiscrepancy(type: string): boolean {
-    const data = extensionState.propagationState.data?.results;
-    if (!data) return false;
-    // Compare only providers that answered. A dead provider's empty result
-    // set must not be reported as a propagation mismatch.
-    const sets = reachable.map((ep) => {
-      const records = data[ep]?.[type] || [];
-      return records
-        .map((r) => r.data)
-        .sort()
-        .join(',');
-    });
-    return new Set(sets).size > 1;
-  }
-
   const allTypes = $derived(getAllRecordTypes());
-  const latencies = $derived(extensionState.propagationState.data?.latencies ?? []);
-  const mismatches = $derived(allTypes.filter(hasDiscrepancy));
-
+  const data = $derived(extensionState.propagationState.data);
+  const latencies = $derived(data?.latencies ?? []);
   function latencyColor(ms: number | null): string {
     if (ms === null) return 'text-fg-subtle';
     if (ms < 80) return 'text-ok-400';
@@ -75,43 +59,45 @@
     <ErrorState
       message={extensionState.propagationState.error}
       service="the DNS resolvers"
-      onRetry={() => extensionState.queryPropagation(true)}
+      onRetry={() => extensionState.loadTab('propagation', true)}
     />
   {:else if extensionState.propagationState.hasData}
-    {#if allTypes.length === 0}
+    {#if unreachable.length}
+      <p class="text-xs text-warn-400 px-1">
+        Could not reach {unreachable.map((ep) => DNS_ENDPOINTS[ep].name).join(', ')}.
+      </p>
+    {/if}
+    {#if !reachable.length}
+      <p class="text-xs text-fg-muted px-1">Refresh to retry the comparison.</p>
+    {:else if !allTypes.length}
       <div class="text-center py-6 text-fg-subtle">
-        <p class="text-xs">No records found across any provider.</p>
+        <p class="text-xs">No matching records from reachable providers.</p>
       </div>
     {:else}
       <!-- Latency strip -->
       <div class="flex items-center justify-between gap-2 px-2 py-1.5 bg-surface-2 border border-line rounded-lg">
         {#each latencies as l}
-          {@const name = DNS_ENDPOINTS[l.endpoint].name}
+          {const name = $derived(DNS_ENDPOINTS[l.endpoint].name)}
           <div class="flex flex-col items-center flex-1">
             <span class="text-[9px] uppercase tracking-wide text-fg-subtle">{name}</span>
             <span class={cn('text-xs font-mono tnum mt-0.5', latencyColor(l.ms))}>
-              {l.ms === null ? ', ' : `${l.ms}ms`}
+              {l.ms === null ? 'Offline' : `${l.ms}ms`}
             </span>
           </div>
         {/each}
       </div>
 
       <p class="text-[10px] text-fg-muted px-1">
-        {#if mismatches.length === 0}
-          <span class="text-ok-400">✓</span> All records consistent across providers
+        {#if reachable.length < 2}
+          At least two providers must respond to compare records.
         {:else}
-          <span class="text-warn-400">⚠</span> {mismatches.length} record type{mismatches.length === 1 ? '' : 's'} differ:
-          <span class="font-mono">{mismatches.join(', ')}</span>
-        {/if}
-        {#if unreachable.length > 0}
-          <span class="block mt-0.5 text-fg-subtle">
-            {unreachable.map((ep) => DNS_ENDPOINTS[ep].name).join(', ')} unreachable: excluded from comparison
-          </span>
+          Answers can vary with location, resolver caching and load balancing.
         {/if}
       </p>
 
       {#each allTypes as type}
-        {@const mismatch = hasDiscrepancy(type)}
+        {const comparison = $derived(data && compareDns(data.results, data.issues, type))}
+        {const mismatch = $derived(comparison?.mismatch)}
         <div
           class={cn(
             'bg-surface-2 rounded-xl overflow-hidden border fade-in-up',
@@ -125,17 +111,17 @@
             )}
           >
             <span class="section-title">{type}</span>
-            {#if mismatch}
-              <span class="text-[10px] text-warn-400 font-medium">Mismatch</span>
-            {/if}
+            <span class={cn('text-[10px] font-medium', mismatch ? 'text-warn-400' : 'text-fg-muted')}>{comparison?.summary}</span>
           </div>
           <div class="grid grid-cols-3 divide-x divide-line">
             {#each endpoints as endpoint}
-              {@const records = extensionState.propagationState.data?.results[endpoint]?.[type] || []}
+              {const records = $derived(extensionState.propagationState.data?.results[endpoint]?.[type] || [])}
               <div class="p-2">
                 <p class="text-[10px] text-fg-subtle font-medium mb-1">{DNS_ENDPOINTS[endpoint].name}</p>
-                {#if unreachable.includes(endpoint)}
-                  <p class="text-[10px] text-fg-subtle italic">Unreachable</p>
+                {#if data?.issues[endpoint]?.[type]}
+                  <p class="text-[10px] text-fg-muted break-words">{data.issues[endpoint][type].message}</p>
+                {:else if !comparison?.available.includes(endpoint)}
+                  <p class="text-[10px] text-fg-subtle italic">Unavailable</p>
                 {:else if records.length > 0}
                   {#each records as record}
                     <p class="text-[10px] text-fg font-mono break-all leading-relaxed">{record.data}</p>

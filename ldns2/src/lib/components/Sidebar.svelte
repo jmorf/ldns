@@ -1,6 +1,6 @@
 <script lang="ts">
-    import { domain, navigationState } from '$lib/state.svelte';
-    import { page } from '$app/stores';
+    import { navigationState, resolverQuery } from '#lib/state.svelte.ts';
+    import { page } from '$app/state';
     import {
         Server,
         Globe,
@@ -11,8 +11,9 @@
     } from 'lucide-svelte';
     import ThemeToggle from './ThemeToggle.svelte';
 
-    const domainName = $derived(domain.name || 'example.com');
-    const currentPath = $derived($page.url.pathname);
+    const domainName = $derived(page.params.domain?.toLowerCase() || 'example.com');
+    const currentPath = $derived(page.url.pathname);
+    const search = $derived(resolverQuery(page.url.searchParams.get('ep')));
 
     interface SubTool {
         slug: string;
@@ -122,38 +123,24 @@
         }
     ];
 
-    function pathFor(topSlug: string, subSlug = ''): string {
-        const base = `/${domainName}${topSlug ? `/${topSlug}` : ''}`;
-        return subSlug ? `${base.replace(/\/$/, '')}/${subSlug}` : base;
-        // Note: topSlug is '' for DNS root, so base = `/${domainName}`.
-        // When sub is provided we drop the parent slug and append sub directly,
-        // because all current sub-tools are flat children of /{domainName}.
-    }
-    function subPathFor(subSlug: string): string {
-        return `/${domainName}/${subSlug}`;
-    }
-
-    function topLevelPath(topSlug: string): string {
-        return topSlug ? `/${domainName}/${topSlug}` : `/${domainName}`;
+    function toolPath(slug: string) {
+        return slug ? `/${domainName}/${slug}` : `/${domainName}`;
     }
 
     // A section is "current" if the URL is its top-level path or any of its
     // sub-tool paths. Used to auto-expand and to highlight the parent row.
     function sectionContainsCurrent(s: TopLevel): boolean {
-        if (currentPath === topLevelPath(s.slug)) return true;
+        if (currentPath === toolPath(s.slug)) return true;
         for (const group of s.groups) {
             for (const item of group.items) {
-                if (currentPath === subPathFor(item.slug)) return true;
+                if (currentPath === toolPath(item.slug)) return true;
             }
         }
         return false;
     }
 
-    function isActiveTop(s: TopLevel): boolean {
-        return currentPath === topLevelPath(s.slug);
-    }
-    function isActiveSub(subSlug: string): boolean {
-        return currentPath === subPathFor(subSlug);
+    function isActive(slug: string): boolean {
+        return currentPath === toolPath(slug);
     }
 
     // Per-section expand state. Default each section open if it contains the
@@ -217,10 +204,10 @@
         <nav class="flex-1 overflow-y-auto py-3 px-3">
             <ul class="space-y-1">
                 {#each sections as s}
-                    {@const Icon = s.icon}
-                    {@const open = !!openSections[s.slug]}
-                    {@const active = isActiveTop(s)}
-                    {@const containsCurrent = sectionContainsCurrent(s)}
+                    {const Icon = $derived(s.icon)}
+                    {const open = $derived(!!openSections[s.slug])}
+                    {const active = $derived(isActive(s.slug))}
+                    {const containsCurrent = $derived(sectionContainsCurrent(s))}
                     <li>
                         <div
                             class="flex items-stretch rounded-lg overflow-hidden {active
@@ -230,7 +217,7 @@
                                     : ''}"
                         >
                             <a
-                                href={topLevelPath(s.slug)}
+                                href={toolPath(s.slug) + search}
                                 onclick={handleNavClick}
                                 class="flex items-center gap-3 flex-1 p-2 text-sm transition-colors {active
                                     ? 'text-primary-400'
@@ -261,9 +248,9 @@
                                             {#each g.items as item}
                                                 <li>
                                                     <a
-                                                        href={subPathFor(item.slug)}
+                                                        href={toolPath(item.slug) + search}
                                                         onclick={handleNavClick}
-                                                        class="block px-2 py-1 text-xs rounded-md transition-colors {isActiveSub(item.slug)
+                                                        class="block px-2 py-1 text-xs rounded-md transition-colors {isActive(item.slug)
                                                             ? 'bg-primary-500/15 text-primary-400'
                                                             : 'text-fg-muted hover:bg-surface-3 hover:text-fg'}"
                                                     >

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { SiGooglechrome, SiFirefoxbrowser, SiGithub } from '@icons-pack/svelte-simple-icons';
+  import BrandIcon from '#lib/components/BrandIcon.svelte';
 
   const CHROME_STORE_URL = 'https://chromewebstore.google.com/detail/ldns-dns-domain-tools/ehgkpjkmaichihneengcigkaoejmcofn';
   const FIREFOX_AMO_URL = 'https://addons.mozilla.org/en-CA/firefox/addon/ldns-dns-domain-tools/';
@@ -53,17 +53,17 @@
           {/each}
           <li>
             <a href={CHROME_STORE_URL} target="_blank" rel="noopener noreferrer" class="text-xs text-fg-muted hover:text-fg transition-colors flex items-center gap-1.5">
-              <SiGooglechrome size={12} /> Chrome Web Store
+              <BrandIcon name="chrome" size={12} /> Chrome Web Store
             </a>
           </li>
           <li>
             <a href={FIREFOX_AMO_URL} target="_blank" rel="noopener noreferrer" class="text-xs text-fg-muted hover:text-fg transition-colors flex items-center gap-1.5">
-              <SiFirefoxbrowser size={12} /> Firefox AMO
+              <BrandIcon name="firefox" size={12} /> Firefox AMO
             </a>
           </li>
           <li>
             <a href={GITHUB_URL} target="_blank" rel="noopener noreferrer" class="text-xs text-fg-muted hover:text-fg transition-colors flex items-center gap-1.5">
-              <SiGithub size={12} /> Source on GitHub
+              <BrandIcon name="github" size={12} /> Source on GitHub
             </a>
           </li>
         </ul>
